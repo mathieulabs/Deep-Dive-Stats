@@ -62,6 +62,9 @@ def merge_delta(cache, delta_map, is_undo=False):
                           "young_btn1", "young_btn2", "young_btn3", "young_btn4",
                           "mature_btn1", "mature_btn2", "mature_btn3", "mature_btn4"]:
                     target[k] = target.get(k, 0) + new_item.get(k, 0)
+                target["learning_buttons"] = [target.get(f"learn_btn{i}", 0) for i in (1, 2, 3, 4)]
+                target["young_buttons"] = [target.get(f"young_btn{i}", 0) for i in (1, 2, 3, 4)]
+                target["mature_buttons"] = [target.get(f"mature_btn{i}", 0) for i in (1, 2, 3, 4)]
 
                 target["retention"] = (target["passed"] / target["reviews"] * 100) if target["reviews"] > 0 else None
                 target["ret_young"] = (target["pass_young"] / target["rev_young"] * 100) if target["rev_young"] > 0 else None
@@ -88,10 +91,11 @@ def merge_delta(cache, delta_map, is_undo=False):
         d_stats = new_total.get("stats", {})
         e_stats = total_ctx["stats"]
 
+        _EXTRA_STAT_KEYS = ("again", "hard", "good", "easy", "learn_count", "relearn_count", "young_count", "mature_count", "cram_count")
         need_streak_recalc = is_undo or "total_reviews" not in e_stats
         if need_streak_recalc:
             # Full recalc: an undo removed data (can't increment), or the cache has no totals yet
-            for k in ["total_reviews", "total_time_ms", "total_passed", "rev_young", "pass_young", "rev_mat", "pass_mat"]:
+            for k in ["total_reviews", "total_time_ms", "total_passed", "rev_young", "pass_young", "rev_mat", "pass_mat", *_EXTRA_STAT_KEYS]:
                 e_stats[k] = 0
             for h in merged_history:
                 e_stats["total_reviews"] += h.get("reviews", 0)
@@ -101,6 +105,8 @@ def merge_delta(cache, delta_map, is_undo=False):
                 e_stats["pass_young"] += h.get("pass_young", 0)
                 e_stats["rev_mat"] += h.get("rev_mat", 0)
                 e_stats["pass_mat"] += h.get("pass_mat", 0)
+                for k in _EXTRA_STAT_KEYS:
+                    e_stats[k] += h.get(k, 0)
             e_stats["active_days"] = sum(1 for h in merged_history if h.get("reviews", 0) > 0)
         else:
             # Incremental: each new_item carries delta amounts (augmented bins hold only the added counts, new bins their full counts), so add them to the existing totals.
@@ -116,6 +122,8 @@ def merge_delta(cache, delta_map, is_undo=False):
                 e_stats["pass_young"] = e_stats.get("pass_young", 0) + new_item.get("pass_young", 0)
                 e_stats["rev_mat"] = e_stats.get("rev_mat", 0) + new_item.get("rev_mat", 0)
                 e_stats["pass_mat"] = e_stats.get("pass_mat", 0) + new_item.get("pass_mat", 0)
+                for k in _EXTRA_STAT_KEYS:
+                    e_stats[k] = e_stats.get(k, 0) + new_item.get(k, 0)
                 if ld not in orig_existing_dates and new_item.get("reviews", 0) > 0:
                     new_dates_added.add(ld)
             e_stats["active_days"] = e_stats.get("active_days", 0) + len(new_dates_added)
@@ -155,20 +163,35 @@ def merge_delta(cache, delta_map, is_undo=False):
             existing_hm.pop(yesterday_str, None)
 
         for date_key, entry in new_hm.items():
-            existing_hm[date_key] = entry
+            if not is_undo and date_key in existing_hm and isinstance(existing_hm[date_key], dict) and isinstance(entry, dict):
+                tgt = dict(existing_hm[date_key])
+                for k, v in entry.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        tgt[k] = tgt.get(k, 0) + v
+                    else:
+                        tgt[k] = v
+                existing_hm[date_key] = tgt
+            elif not is_undo and date_key in existing_hm and isinstance(existing_hm[date_key], (int, float)) and isinstance(entry, (int, float)):
+                existing_hm[date_key] = existing_hm[date_key] + entry
+            else:
+                existing_hm[date_key] = dict(entry) if isinstance(entry, dict) else entry
 
         new_added = new_total.get("added", [])
         existing_added = total_ctx.get("added", [])
 
         if new_added or existing_added:
-            a_merge_map = {item["date"]: item for item in existing_added}
+            a_merge_map = {item["date"]: dict(item) for item in existing_added}
 
             if is_undo:
                 a_merge_map.pop(today_str, None)
                 a_merge_map.pop(yesterday_str, None)
 
             for item in new_added:
-                a_merge_map[item["date"]] = item
+                d_key = item["date"]
+                if not is_undo and d_key in a_merge_map:
+                    a_merge_map[d_key]["count"] = a_merge_map[d_key].get("count", 0) + item.get("count", 0)
+                else:
+                    a_merge_map[d_key] = dict(item)
 
             a_sorted_dates = sorted(a_merge_map.keys())
             if a_sorted_dates:

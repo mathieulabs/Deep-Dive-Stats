@@ -6,19 +6,7 @@
   const FONT = '12px "Segoe UI",-apple-system,BlinkMacSystemFont,sans-serif';
   const FONT_X = '10px "Segoe UI",-apple-system,BlinkMacSystemFont,sans-serif';
 
-  // slopes of the smooth curve through pts, the same monotone cubic as DD.cu.smoothPath (2 points: a straight line)
-  function slopes(pts){
-    const n = pts.length, ms = new Array(n).fill(0);
-    if (n < 2) return ms;
-    const last = n - 1, hs = [], ds = [];
-    for (let i = 0; i < last; i++){ const hh = pts[i + 1][0] - pts[i][0]; if (hh <= 0) return ms; hs.push(hh); ds.push((pts[i + 1][1] - pts[i][1]) / hh); }
-    if (n === 2){ ms[0] = ms[1] = ds[0]; return ms; }
-    ms[0] = ds[0]; ms[last] = ds[last - 1];
-    for (let i = 1; i < last; i++){ const d0 = ds[i - 1], d1 = ds[i]; if (d0 * d1 > 0){ const h0 = hs[i - 1], h1 = hs[i]; ms[i] = 3 * (h0 + h1) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1); } }
-    if (ds[0] === 0 || ms[0] * ds[0] < 0) ms[0] = 0;
-    if (ds[last - 1] === 0 || ms[last] * ds[last - 1] < 0) ms[last] = 0;
-    return ms;
-  }
+  function slopes(pts){ return U.monotoneSlopes(pts, true); }
   class Chart {
     constructor(root, payload, colors, options){
       this.canvas = root.querySelector('canvas');
@@ -31,7 +19,7 @@
       this._resize();
     }
     _resize(){
-      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h, dpr = f.dpr;
+      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       this.w = w; this.h = h;
     }
     setPayload(p){ if (DD._noAnim){ this.morph = null; this.payload = p; return; } this.morph = {from: this.series(), start: null, k: DD.calm ? DD.calm() : 1}; this.payload = p; }  // from what is on screen (a morph may be running)
@@ -91,8 +79,8 @@
         ratios: to.ratios.map(function(r, i){ return Math.max(0, Math.min(1, fr[i] + (r - fr[i]) * e)); }), axisMax: Math.max(1, DD.scaleLerp(fa, to.axisMax, e))};
     }
     indexAt(mx, my){
-      const g = this._g; if (!g) return -1;
-      if (!(mx >= g.ml && mx <= this.w - g.mr && my >= g.mt + 10 && my <= this.h - g.mb)) return -1;
+      const g = this._g; if (!g || g.plotW <= 0) return -1;
+      if (!(mx >= g.ml && mx <= this.w - g.mr && my >= g.mt && my <= this.h - g.mb)) return -1;
       return Math.max(0, Math.min(23, Math.trunc((mx - g.ml) / (g.plotW / 24))));
     }
     tipRows(i){
@@ -186,7 +174,7 @@
     // each segment takes the visibility of its least visible end; an hour whose neighbours are not shown yet is a stub
     drawRate(ctx, s, ml, mt, plotW, plotH, step, txt, dark, grow){
       const k = grow == null ? 1 : grow;
-      const C = this.colors, css = U.cssRgba;
+      const C = this.colors;
       const lineK = (this.options.line_opacity_pct != null ? this.options.line_opacity_pct : 80) / 100, bottom = mt + plotH;
       const runs = []; let cur = [];
       for (let i = 0; i < 24; i++){ if (s.active[i]) cur.push(i); else if (cur.length){ runs.push(cur); cur = []; } }
@@ -198,7 +186,7 @@
       // white 8 % dark), its edge a faint dark line (black 8 % / 18 %); the Total / Average Lines setting scales both,
       // its default (80 %) giving Anki's values
       const A = DD.areaStyle(C, dark, lineK / 0.8), fillCol = A.fill, fillA = A.fillA, lineA = A.lineA;
-      const lineCol = A.line, lineW = A.lw, self = this;
+      const lineCol = A.line, lineW = A.lw;
       // the Total Line setting (none by default): a clear line over that edge, as before
       const strong = (this.options.total_line_pct || 0) / 100, bgc = C.bg || (dark ? '#000000' : '#ffffff');
       const halo = dark ? U.scaleV(bgc, 1 / 1.6) : bgc, clearCol = C.text_primary || C.total_line || (dark ? '#ffffff' : '#000000');

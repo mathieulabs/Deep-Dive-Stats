@@ -40,12 +40,11 @@ would lose its place.
 from __future__ import annotations
 
 from ..const.config import Config
+from ..details.widgets.common.fsrs_filters import SHARED_FILTER_TYPES
 from ..i18n import tr, tr_name, upper
 
 # Types the schema draws: every one but these.
-RANGE_BUTTON_TYPES = ("future_due", "stability", "review_intervals", "interval_load", "lapse_distribution",
-                      "review_distribution", "learning_steps", "time_distribution", "interval_history",
-                      "stability_history")
+RANGE_BUTTON_TYPES = ("future_due",) + SHARED_FILTER_TYPES
 _NOT_YET = ("unknown", "")
 _CUSTOM = "__custom__"  # a Range Button's own value
 
@@ -116,12 +115,7 @@ def _range_value(rkind, row):
     return n if rkind == "days" else f"{row['u']}{n}"
 
 
-def _mix_hex(a, b):
-    try:
-        ra, rb = int(a.lstrip("#")[:6], 16), int(b.lstrip("#")[:6], 16)
-    except ValueError:
-        return b
-    return "#%02x%02x%02x" % tuple(((ra >> s & 255) + (rb >> s & 255)) // 2 for s in (16, 8, 0))
+from ..utils import mix_hex as _mix_hex
 
 
 def _stop_label(i, n):
@@ -445,12 +439,14 @@ class WidgetOptions:
     def _globals(self, o):
         """(shown when the widget has none of its own, compared with to keep none) of a Chart Style option."""
         conf = self.h.addon_config
+        top = getattr(self.h, "theme_config", None)
         if o["store"] == "follow":
-            top = getattr(self.h, "theme_config", None)
             fallback = top.get(o["conf_key"], o["fallback"]) if isinstance(top, dict) else o["fallback"]
-            return _int(conf.get(o["conf_key"], fallback), o["fallback"]), _int(conf.get(o["conf_key"], 100), 100)
+            v = _int(conf.get(o["conf_key"], fallback), o["fallback"])
+            return v, v
         if o["store"] == "follow_flag":
-            v = bool(conf.get(o["conf_key"], True))
+            fallback = top.get(o["conf_key"], True) if isinstance(top, dict) else True
+            v = bool(conf.get(o["conf_key"], fallback))
             return v, v
         v = self.total_line_global()
         return v, v
@@ -805,9 +801,7 @@ class WidgetOptions:
             st = o["store"]
             if "reset" in o:
                 self.values[o["id"]] = o["reset"]
-            elif st == "follow":
-                self.values[o["id"]] = _int(self.h.addon_config.get(o["conf_key"], o["fallback"]), o["fallback"])
-            elif st in ("follow_total", "follow_flag"):
+            elif st in ("follow", "follow_total", "follow_flag"):
                 self.values[o["id"]] = self._globals(o)[0]
             elif st == "palette":
                 self._palette()["key"] = ""  # back to the chosen color; the saved gradients stay

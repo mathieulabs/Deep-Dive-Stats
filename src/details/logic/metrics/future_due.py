@@ -166,7 +166,8 @@ def due_today_by_hour(addon_config, deck_id=None, is_deleted=False):
     next_due = None
     today = int(mw.col.sched.today)
     for ctype, n in mw.col.db.all(
-            f"SELECT cards.type, COUNT(*) FROM cards AS cards WHERE cards.queue = 3 AND cards.due <= {today} "
+            f"SELECT cards.type, COUNT(*) FROM cards AS cards WHERE cards.queue = 3 "
+            f"AND (CASE WHEN cards.odid != 0 THEN cards.odue ELSE cards.due END) <= {today} "
             f"{did_limit} GROUP BY cards.type"):
         rows[0]["relearn" if ctype == 3 else "learn"] += int(n)
         due_now += int(n)

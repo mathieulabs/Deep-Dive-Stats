@@ -74,6 +74,8 @@ def _phase_b(manager, seq):
         manager._review_return_phase_b_active = True
 
         def _after_incremental():
+            if manager._review_return_seq != seq:
+                return
             manager._review_return_phase_b_active = False
             try:
                 from ...widget_factory.utils import (
@@ -101,15 +103,20 @@ def _phase_b(manager, seq):
             except Exception:
                 log_swallowed()
             manager._review_return_t0 = None
-            QTimer.singleShot(120, lambda: setattr(manager, "_review_return_fast_path", False))
+            QTimer.singleShot(
+                120,
+                lambda _s=seq: setattr(manager, "_review_return_fast_path", False)
+                if manager._review_return_seq == _s
+                else None,
+            )
             # The reviewed deck's ranges warmed in the background: its screen, opened next, finds them ready
             did = manager._last_review_deck_id
             if did is not None:
-                from ......config import ConfigManager
+                cfg = manager._get_config_manager()
 
-                def _warm(_did=did):
+                def _warm(_did=did, _cfg=cfg):
                     try:
-                        GlobalHistoryCache().warmup_selected_decks([_did, None], cfg=ConfigManager(mw))
+                        GlobalHistoryCache().warmup_selected_decks([_did, None], cfg=_cfg)
                     except Exception:
                         log_swallowed()
 
@@ -131,9 +138,15 @@ def _phase_b(manager, seq):
 
 
 def on_state_did_change(manager, new_state, old_state):
-    if old_state == "overview" and new_state == "deckBrowser":
+    if new_state == "deckBrowser" and old_state != "review":
         manager._is_deck_browser = True
         manager._current_deck_id = None
+    elif new_state == "overview" and old_state != "review":
+        manager._is_deck_browser = False
+        try:
+            manager._current_deck_id = mw.col.decks.selected() if getattr(mw, "col", None) is not None else None
+        except Exception:
+            manager._current_deck_id = None
     elif old_state == "review" and new_state in ("deckBrowser", "overview"):
         try:
             from .....logic.history_cache import GlobalHistoryCache

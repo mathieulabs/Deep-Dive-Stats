@@ -326,7 +326,8 @@
         });
       }
       // the empty deck's thin circle: it fades in as the ring closes and out as it opens (it came at once at the end)
-      const ea = E ? 1 - E.mul : (total > 0 ? 0 : 1);
+      // the real total, not the one the intro scales: a deck with cards waiting at progress 0 shows no empty circle
+      const ea = E ? 1 - E.mul : (rawTotal > 0 ? 0 : 1);
       if (ea > 0.005 && !bars){
         ctx.save(); ctx.globalAlpha *= ea;
         ctx.strokeStyle = '#555555'; ctx.lineWidth = 2;
@@ -737,7 +738,7 @@
           try { Object.defineProperty(chart.payload, '_now', {value: function(){ return chart.payload; }, configurable: true}); } catch (e) {}
           RET_APPLY.set(chart.payload, function(key, value){
             const o = {}; o[key] = value;
-            chart.morph = {from: chart.view || chart.payload, start: null, k: DD.calm ? DD.calm() : 1};
+            if (!DD._noAnim) chart.morph = {from: chart.view || chart.payload, start: null, k: DD.calm ? DD.calm() : 1};
             chart.payload = Object.assign({}, chart.payload, o);
             bindSep(); state.last = true; DD.frame.kick();
           });
@@ -747,7 +748,7 @@
         countsPills(b);
         b.addEventListener('click', function(){
           const on = !chart.payload.separate, old = chart.payload;
-          chart.morph = {from: old, start: null, k: 1};
+          if (!DD._noAnim) chart.morph = {from: old, start: null, k: 1};
           chart.payload = Object.assign({}, chart.payload, {separate: on});
           b.classList.toggle('on', on);
           DD.call('pie_separate', {on: on}).catch(function(){});
@@ -850,8 +851,11 @@
         // over the list icon (or its open list) the list shows, no slice is hovered
         const hot = !!chart.legendAt(x, y);
         chart.canvas.style.cursor = chart.legendRowAt(x, y) ? 'pointer' : '';  // (a legend row: a click hides its type)
-        if (hot !== !!chart.legendHot){ chart.legendHot = hot; state.last = true; }
-        chart.setHover(hot ? null : chart.sliceAt(x, y)); DD.frame.kick();
+        const hotChanged = hot !== !!chart.legendHot;
+        if (hotChanged){ chart.legendHot = hot; state.last = true; }
+        const prevH = chart.hoverKey;
+        chart.setHover(hot ? null : chart.sliceAt(x, y));
+        if (hotChanged || chart.hoverKey !== prevH) DD.frame.kick();
       });
       chart.canvas.addEventListener('mouseleave', function(){ if (chart.legendHot){ chart.legendHot = false; state.last = true; } chart.setHover(null); DD.frame.kick(); });
       function frame(now){
@@ -913,7 +917,7 @@
           // cards keep the intro
           if (ctx.animate && !DD._noAnim && had && !has){ const shown = chart.view ? chart.view.counts : chart.effCounts(old); chart.morph = null; chart.view = null; chart.etr = {from: false, counts: shown, start: null, mul: 1, k: DD.calm ? DD.calm() : 1}; }
           else if (ctx.animate && !DD._noAnim && !had && has && chart.progress >= 1){ chart.morph = null; chart.view = null; chart.etr = {from: true, counts: chart.effCounts(data), start: null, mul: 0, k: DD.calm ? DD.calm() : 1}; }
-          else if (ctx.animate && !had){ chart.progress = 0; state.start = null; } else if (ctx.animate && !DD._noAnim){
+          else if (ctx.animate && !DD._noAnim && !had){ chart.progress = 0; state.start = null; } else if (ctx.animate && !DD._noAnim){
             chart.etr = null; chart.morph = {from: (chart.morph && chart.view) ? chart.view : old, start: null, k: DD.calm ? DD.calm() : 1}; }
           if (DD.dev) DD.trace('ANIMTRACE ' + type + ' update: ' + (chart.etr ? (chart.etr.from ? 'ring opens (from empty)' : 'ring closes (to empty)') : chart.morph ? 'morph' : chart.progress < 1 ? 'intro' : 'NO ANIMATION') + ' had=' + !!had + ' has=' + !!has + ' noAnim=' + !!DD._noAnim + ' shown=' + (el.offsetParent !== null));
           chart.payload = data; bindSep(); syncSlider(data); state.last = true; DD.frame.kick(); },

@@ -6,7 +6,7 @@ Widgets, or "Hide these labels")."""
 
 from .....ui import Config, Period
 from aqt import mw
-from ... import DeckMultiSelectDialog, WidgetRegistry
+from ... import WidgetRegistry
 from .....logic.logger import log_swallowed
 from ......i18n import N_, tr, tr_n, tr_name
 
@@ -20,10 +20,33 @@ NO_SPAN_TYPES = (
 )
 
 
+def _text_uses_widget_span(widget_def):
+    """True when a text_label has at least one period-dependent variable without an explicit :span override."""
+    try:
+        from ...widget_factory.builders.text_label import _TEMPLATE_RE, shown_template
+        from .....logic.stat_cards import HISTORY_DERIVED_FIELDS
+
+        tmpl = shown_template(widget_def.get("template") or "")
+        for m in _TEMPLATE_RE.finditer(tmpl):
+            var = m.group("var")
+            if not m.group("span") and var in HISTORY_DERIVED_FIELDS and var not in ("streak", "longest_streak"):
+                return True
+    except Exception:
+        log_swallowed()
+    return False
+
+
 def has_time_span(widget_def):
     if not isinstance(widget_def, dict) or widget_def.get("type") in NO_SPAN_TYPES:
         return False
-    return widget_def.get("stat_key") not in (Config.DASH_SHOW_STREAK, Config.DEEP_DIVE_SHOW_STREAK)
+    if widget_def.get("type") == "text_label":
+        return _text_uses_widget_span(widget_def)
+    from .....logic.stat_cards import DECK_STATE_STAT_KEYS
+
+    key = widget_def.get("stat_key")
+    if key in (Config.DASH_SHOW_STREAK, Config.DEEP_DIVE_SHOW_STREAK, Config.DASH_SHOW_LONGEST_STREAK):
+        return False
+    return key not in DECK_STATE_STAT_KEYS
 
 
 def _explicit_decks(widget_def):
@@ -91,28 +114,12 @@ def apply_span_to_all(manager, widget_def):
     manager.refresh()
 
 
-def choose_decks(manager, widget, widget_def):
-    """The deck picker of a widget (with its filter field)."""
-    widget_def = _latest(widget_def)
-    current = widget_def.get("deck_ids", None)
-    if current is None and "deck_id" in widget_def:
-        old = widget_def["deck_id"]
-        current = None if old in (None, 0, "0") else [int(old)]
-    dialog = DeckMultiSelectDialog(current, parent=widget)
-    if dialog.exec():
-        WidgetRegistry.update_settings_bulk(widget_def["id"], {
-            "deck_ids": dialog.selected_deck_ids,
-            "deck_id": None,
-        })
-        manager.refresh()
-
-
 # -- The labels ---------------------------------------------------------------------------
 
 
 def _set_labels(manager, on):
     try:
-        manager._config_manager.set_value(Config.PINNED_CARD_LABELS, bool(on))
+        manager._get_config_manager().set_value(Config.PINNED_CARD_LABELS, bool(on))
     except Exception:
         log_swallowed()
 

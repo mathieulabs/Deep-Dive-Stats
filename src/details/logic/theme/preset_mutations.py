@@ -45,6 +45,7 @@ def save_new_custom_theme_preset(conf, custom_presets, *, name, palette, base_mo
         base_mode=base_mode,
         data_colors=data_colors,
     )
+    conf[Config.THEME_CUSTOM_PRESETS] = custom_presets
     select_theme_preset(conf, key)
     return key
 

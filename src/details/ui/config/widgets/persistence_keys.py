@@ -98,5 +98,3 @@ DASHBOARD_UNLINK_STYLE_KEYS = (
     Config.DASHBOARD_STAT_SHADOW_INTENSITY,
 )
 
-DEEP_DIVE_STYLE_MARKER_KEYS = ("Pinned_Glass", "glass_intensity", "glass_border", "show_glass")
-

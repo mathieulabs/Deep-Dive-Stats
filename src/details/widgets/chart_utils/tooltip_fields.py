@@ -7,7 +7,7 @@ lists the ids the user switched off; everything else stays visible, so the
 default (empty list) is the full tooltip.
 """
 
-from ....i18n import tr, N_, tr_name
+from ....i18n import N_
 
 # (id, label) shown as checkboxes in the settings dialogs.
 HEATMAP_TOOLTIP_FIELDS = (
@@ -66,30 +66,3 @@ CHART_TOOLTIP_FIELDS = {
     "ratings": RATINGS_TOOLTIP_FIELDS,
     "forgotten": FORGOTTEN_TOOLTIP_FIELDS,
 }
-
-
-def build_tooltip_group(parent_layout, fields, hidden, title=None):
-    """Add a group of checkboxes (checked = shown). Returns {id: QCheckBox}."""
-    from aqt.qt import QCheckBox, QGroupBox, QVBoxLayout
-
-    group = QGroupBox(title or tr("Tooltip"))
-    box = QVBoxLayout(group)
-    checks = {}
-    hidden = set(hidden or ())
-    for fid, label in fields:
-        cb = QCheckBox(tr_name(label))
-        cb.setChecked(fid not in hidden)
-        box.addWidget(cb)
-        checks[fid] = cb
-    parent_layout.addWidget(group)
-    return checks
-
-
-def hidden_from_checks(checks):
-    return [fid for fid, cb in checks.items() if not cb.isChecked()]
-
-
-def set_checks(checks, hidden):
-    hidden = set(hidden or ())
-    for fid, cb in checks.items():
-        cb.setChecked(fid not in hidden)

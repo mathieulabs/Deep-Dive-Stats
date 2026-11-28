@@ -124,12 +124,24 @@ def get_time_range_ms(range_type, week_start, custom_days=7, custom_type="relati
 
 def custom_exact_date_bounds_from_ms(start_ms: int, end_ms: int, rollover_hour: int) -> tuple[str, str]:
     """Convert [start_ms, end_ms) range to exact custom-date bounds used by cache lookups."""
-    start_date = (
-        datetime.fromtimestamp(start_ms / 1000) - timedelta(hours=rollover_hour)
-    ).strftime("%Y-%m-%d")
-    end_date = (
-        datetime.fromtimestamp((end_ms - 1) / 1000) - timedelta(hours=rollover_hour)
-    ).strftime("%Y-%m-%d")
+    if start_ms <= 0:
+        start_date = "1970-01-01"
+    else:
+        try:
+            start_date = (
+                datetime.fromtimestamp(start_ms / 1000) - timedelta(hours=rollover_hour)
+            ).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, ValueError):
+            start_date = "1970-01-01"
+    if end_ms <= 1:
+        end_date = "1970-01-01"
+    else:
+        try:
+            end_date = (
+                datetime.fromtimestamp((end_ms - 1) / 1000) - timedelta(hours=rollover_hour)
+            ).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, ValueError):
+            end_date = "1970-01-01"
     return start_date, end_date
 
 

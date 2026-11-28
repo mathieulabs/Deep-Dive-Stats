@@ -22,12 +22,11 @@ from ..details.logic.logger import log_error, log_warn
 from . import providers
 from .theme import build_theme
 from .trace import dev_flag, is_dev, page_log, trace
-from .update_restart import ask_restart, is_stale_import
 
 _WEB_DIR = "src/web_ui/web"
 _JS = ["dd-core.js", "stats.js", "charts/activity.js", "charts/dots.js", "charts/hover.js", "charts/zoom_camera.js", "charts/discrete.js",
        "charts/hourly.js", "charts/buttons.js", "charts/pie.js", "charts/retention.js", "charts/heatmap.js",
-       "charts/extras.js", "charts/curves.js", "app.js", "pinned.js"]
+       "charts/extras.js", "charts/curves.js", "app.js", "dialogs.js", "pinned.js"]
 _state = {"installed": False, "css": None, "css_mtime": None}
 # What each widget showed last (its data, its stat cards, its text): a page Anki rebuilds (another deck, a refresh)
 # starts from it at once, then glides to the new data.
@@ -168,11 +167,56 @@ def eval_block(js):
     (mw.deckBrowser.web if browser else mw.overview.web).eval(js)
 
 
+def _overview_mode():
+    raw = _conf().get("Pinned_Show_In_Overview", "always")
+    if raw is False or raw == "off":
+        return "off"
+    if raw == "non_empty":
+        return "non_empty"
+    return "always"
+
+
+def _deck_is_filtered_or_empty(did):
+    if did is None:
+        return False
+    try:
+        did = int(did)
+        if mw.col.decks.is_filtered(did):
+            return True
+        from ..utils import sql_id_list
+
+        ids = list(mw.col.decks.deck_and_child_ids(did)) if hasattr(mw.col.decks, "deck_and_child_ids") else [did]
+        if not ids:
+            return True
+        id_sql = sql_id_list(ids)
+        has_card = mw.col.db.scalar(f"SELECT 1 FROM cards WHERE did IN ({id_sql}) OR odid IN ({id_sql}) LIMIT 1")
+        return has_card is None
+    except Exception:
+        return False
+
+
+def _show_in_overview(deck_id=None):
+    mode = _overview_mode()
+    if mode == "off":
+        return False
+    if mode == "non_empty":
+        if deck_id is None:
+            try:
+                deck_id = int(mw.col.decks.selected())
+            except Exception:
+                return True
+        return not _deck_is_filtered_or_empty(deck_id)
+    return True
+
+
 def refresh_block():
     """The settings changed (a menu, a dialog, a drop on the page...): the block is built again in place, from what
     each widget shows now, without reloading Anki's page."""
     deck, browser = _page()
     if browser is None or not enabled():
+        return
+    if not browser and not _show_in_overview(deck):
+        _redraw()
         return
     _state.pop("pv", None)
     try:
@@ -523,7 +567,8 @@ def _boot(deck_id, is_browser, token):
         w["title"] = _title(d)
         w["search_query"] = sq
         w["span"] = [d.get("time_span", -1), d.get("custom_days") or 0, d.get("deck_ids") or d.get("deck_id"),
-                     d.get("time_unit"), d.get("own_colors"), d.get("use_custom_style"), sq]
+                     d.get("time_unit"), d.get("own_colors"), d.get("use_custom_style"), sq, d.get("future_range"),
+                     bool(d.get("include_backlog", False)), d.get("decimal_precision")]
         if t not in ("stat_card", "text_label"):
             w["options"] = providers.widget_options(t, own=d)
             # the number of its own options, counted at a hover (web_menus.context): its options icon is drawn
@@ -656,10 +701,9 @@ def _title(d):
         # a chart renamed since it was pinned: its old name (the label saved then) shows the new one
         lab = _RENAMED.get((t, str(lab)), lab)
         return tr_name(lab)
-    names = {"activity": "Activity", "retention": "Retention", "heatmap": "Heatmap", "added": "Added",
-             "distribution": "Distribution", "card_counts": "Card Counts", "hourly": "Hourly Breakdown",
-             "future_due": "Future Due", "review_intervals": "Review Intervals", "stability": "Card Stability",
-             "difficulty": "Card Difficulty", "retrievability": "Card Retrievability"}
+    from ..const.charts import CORE_CHART_MENU_LABELS
+
+    names = dict(CORE_CHART_MENU_LABELS)
     try:
         from ..details.widgets.charts.more_charts import CHARTS
 
@@ -701,6 +745,8 @@ def _preview_now():
 def _preview_styles_now(config_manager=None, conf=None, own=None, edit=None):
     deck, browser = _page()
     if browser is None or not enabled():
+        return
+    if not browser and not _show_in_overview(deck):
         return
     try:
         if conf is None:
@@ -799,9 +845,11 @@ def _deck_label(d):
 
 _HIDE_STUDIED = """
 (function(){
-  function rm(){ var s = document.getElementById('studiedToday'); if (s){ s.remove(); return true; } return false; }
-  if (rm()) return; var n = 0; (function again(){ if (rm() || n++ > 20) return; setTimeout(again, 100); })();
-  new MutationObserver(rm).observe(document.body, {childList: true, subtree: true});
+  var obs;
+  function rm(){ var s = document.getElementById('studiedToday'); if (s){ s.remove(); if (obs){ obs.disconnect(); obs = null; } return true; } return false; }
+  if (rm()) return; var n = 0; (function again(){ if (rm() || n++ > 20){ if (obs){ obs.disconnect(); obs = null; } return; } setTimeout(again, 100); })();
+  obs = new MutationObserver(rm);
+  obs.observe(document.body, {childList: true, subtree: true});
 })();
 """
 
@@ -909,6 +957,8 @@ def _on_overview(overview, content):
         return
     try:
         did = int(overview.mw.col.decks.selected())
+        if not _show_in_overview(did):
+            return
         block = _block(did, False)
         if _conf().get("Pinned_Position_Top_Deck", False):
             content.table = block + content.table
@@ -925,7 +975,7 @@ def _on_congrats(webview):
     Placed on the next turn of the event loop, after the other add-ons' hooks: their scripts (a theme add-on that
     darkens this page once Anki styled it, More Overview Stats' table) then run in the page before ours, the
     heaviest. Run first, ours kept the page light for the time it took (a white flash on each finished deck)."""
-    if not enabled():
+    if not enabled() or not _show_in_overview():
         return
     try:
         url = webview.page().url()
@@ -941,8 +991,8 @@ def _on_congrats(webview):
 
 def _place_congrats(webview, url, t0):
     try:
-        if webview.page().url() != url or mw.state != "overview":
-            return  # another page meanwhile
+        if not _show_in_overview() or webview.page().url() != url or mw.state != "overview":
+            return  # another page meanwhile or hidden on overview
         trace(f"web pinned congrats hook: {url.toDisplayString()[:120]} (placed {1000 * (time.perf_counter() - t0):.0f} ms after it)")
         if is_dev():  # the other add-ons styling this page from the same hook (a theme add-on: the white flash)
             hooks = getattr(gui_hooks.webview_did_inject_style_into_page, "_hooks", [])
@@ -1032,7 +1082,6 @@ def _h_data(id=None, deck=None, at=None, span=None):
     if span is None:
         with _PREV_LOCK:
             _PREV[("d", id)] = out
-            _PREV[("dk", id, str(deck))] = out
     return out
 
 
@@ -1059,8 +1108,12 @@ def _h_stats(ids=None, deck=None):
         return out
     for c in out.get("cards") or []:
         _LAST_STAT[c["key"]] = c["value"]
-    if _PREV.get(("s", ",".join(ids or []))) != out:
-        _PREV[("s", ",".join(ids or []))] = out
+    stat_key = ("s", ",".join(ids or []))
+    with _PREV_LOCK:
+        changed = _PREV.get(stat_key) != out
+        if changed:
+            _PREV[stat_key] = out
+    if changed:
         _save_prev_soon()
     return out
 
@@ -1087,7 +1140,7 @@ def _stats_again_when_built():
         log_warn(f"pinned stats: could not wait for the cache: {e!r}")
 
 
-def stat_spec(entries, deck, conf=None):
+def stat_spec(entries, deck, conf=None, *, preview=False):
     """The stat cards of entries [(id, widget def)] as the page draws them (DD.stats compact spec); also the
     gallery's previews (web_ui.gallery_pics)."""
     from ..const.config import Config
@@ -1119,17 +1172,46 @@ def stat_spec(entries, deck, conf=None):
             with search_scope(sq):
                 maps[mkey] = _build_stat_values_map(did, span, days, cfg=cfg, with_day_stats=True, with_deck_state=True) or {}
         title, fallback = get_stat_card_info(key)
+        if key == Config.DASH_SHOW_UPCOMING_DUE and (not preview or isinstance(d.get("future_range"), dict)):
+            from ..details.logic.stat_cards import upcoming_due_title
+
+            title = upcoming_due_title(d.get("future_range"))
         color_key = STAT_KEY_TO_COLOR_KEY.get(key)
         own_col = (clean_own_colors(d.get("own_colors")) or {}).get(color_key)
         color = own_col or colors.get(key) or (get_color(conf, color_key, "pinned") if color_key else fallback)
         raw_lbl = d.get("label")
         label = (tr_name(raw_lbl) if str(raw_lbl).strip() else "") if raw_lbl is not None else title
+        if key == Config.DASH_SHOW_UPCOMING_DUE and raw_lbl in (None, "Upcoming Due", tr_name("Upcoming Due")):
+            label = title
         stat_vals = maps[mkey]
         raw_val = stat_vals.get(key, "...")
+        if key == Config.DASH_SHOW_DUE_TODAY and d.get("include_backlog"):
+            from ..details.logic.formatting import fmt_num
+            from ..details.logic.stat_cards import due_today_count
+
+            cnt = due_today_count(stat_vals.get("_future_due_dist"), include_backlog=True)
+            if cnt is not None:
+                raw_val = fmt_num(cnt)
+        if key == Config.DASH_SHOW_UPCOMING_DUE:
+            from ..details.logic.formatting import fmt_num
+            from ..details.logic.stat_cards import upcoming_due_count
+
+            dist = stat_vals.get("_future_due_dist")
+            cnt = upcoming_due_count(dist, d.get("future_range"))
+            if cnt is not None:
+                raw_val = fmt_num(cnt)
+        from ..details.logic.stat_cards import format_stat_card_with_precision, normalize_stat_precision
+
+        card_prec = normalize_stat_precision(d.get("decimal_precision"))
+        eff_prec = card_prec if card_prec is not None else prec
+        if card_prec is not None:
+            reformatted = format_stat_card_with_precision(key, stat_vals.get("_totals"), card_prec)
+            if reformatted is not None:
+                raw_val = reformatted
         field = TIME_STAT_FIELDS.get(key)
         unit = d.get("time_unit")
         if field and unit and unit != "auto":
-            converted = apply_time_unit(field, unit, stat_vals, prec)
+            converted = apply_time_unit(field, unit, stat_vals, eff_prec)
             if converted is not None:
                 raw_val = converted
         value = str(raw_val)
@@ -1342,22 +1424,79 @@ def _h_chip(id=None, which="span", x=0, y=0, top=None, deck=None, _wid=None):
 
 
 def _choose_decks(wid):
-    """The deck dialog of a card's deck label; the main screen rebuilt if it changed."""
+    """The decks a widget reads (its deck label, Select Decks... in its menu): a list of check boxes in the page,
+    as the settings' deck picker. Saved as deck_picker.py says; the main screen rebuilt."""
     try:
+        from ..details.logic.widget_registry import WidgetRegistry
         from ..details.widgets.pinned.main_menu.manager import MainMenuWidgetManager
-        from ..details.widgets.pinned.main_menu.ui.card_chips import choose_decks
-        from . import web_menus
+        from ..i18n import tr
+        from .deck_picker import DELETED, deck_tree
 
         d = _def_of(wid)
         if d is None:
             return
-        m = MainMenuWidgetManager.instance()
-        m._config_manager = m._get_config_manager(force_refresh=True)
-        seen = {"c": _config_snapshot()}
-        choose_decks(m, _proxy(d), d)
-        web_menus._check(seen)
+        cur = d.get("deck_ids", None)
+        if cur is None and "deck_id" in d:
+            old = d["deck_id"]
+            cur = None if old in (None, 0, "0") else [int(old)]
+        tree = deck_tree()
+        items = [{"key": str(x["id"]), "label": x["name"], "path": x["path"], "depth": x["depth"],
+                  "count": x["cards"], "filtered": x["filtered"]} for x in tree]
+        deck_keys = [it["key"] for it in items]
+        payload = {"title": tr("Select Decks"), "intro": tr("Choose which decks provide data for this graph."),
+                   "special": [{"key": DELETED, "label": tr("Deleted / removed cards")}], "items": items,
+                   "all": cur is None, "on": deck_keys if cur == [] else [str(v) for v in (cur or [])]}
+
+        def answer(keys):
+            if keys is None:
+                return
+            on = set(keys)
+            decks_all = all(k in on for k in deck_keys)
+            if decks_all and DELETED in on:
+                ids = None  # everything: the deck shown
+            elif decks_all:
+                ids = []  # every deck, not the deleted cards
+            else:
+                ids = ([DELETED] if DELETED in on else []) + [int(k) for k in deck_keys if k in on]
+            WidgetRegistry.update_settings_bulk(wid, {"deck_ids": ids, "deck_id": None})
+            m = MainMenuWidgetManager.instance()
+            m._config_manager = m._get_config_manager(force_refresh=True)
+            m.refresh()
+
+        ask_page("list", payload, answer)
     except Exception as e:
         log_error(f"web pinned chip: {e!r}")
+
+
+# The dialogs the page shows for Python (dialogs.js: a list of check boxes, a number, two dates): asked with
+# ask_page, answered by the page with dialog_answer (None when cancelled)
+_ASKS = {}
+_ASK_N = [0]
+
+
+def ask_page(kind, payload, on_answer):
+    """Show a dialog in the page of the block ("list", "int", "dates"); on_answer(value) once answered."""
+    _ASK_N[0] += 1
+    token = str(_ASK_N[0])
+    _ASKS.clear()  # one dialog at a time: an older one not answered is dropped
+    _ASKS[token] = on_answer
+    eval_block("window.DDP && DDP.dialog && DDP.dialog(%s, %s, %s)" % (json.dumps(token), json.dumps(kind), json_for_page(payload)))
+
+
+def _h_dialog_answer(token=None, value=None, _wid=None):
+    cb = _ASKS.pop(str(token), None)
+    if cb is None:
+        return False
+    from aqt.qt import QTimer
+
+    def run():
+        try:
+            cb(value)
+        except Exception as e:
+            log_error(f"web pinned dialog answer: {e!r}")
+
+    QTimer.singleShot(0, run)  # after the page's call is answered (a rebuild of the page next)
+    return True
 
 
 def _proxy(d):
@@ -1426,7 +1565,13 @@ def _h_set_setting(section=None, key=None, value=None, _wid=None):
 
 
 def _h_pie_separate(on=False, _wid=None):
-    return _save(_wid, "separate_suspended", bool(on))
+    ok = _save(_wid, "separate_suspended", bool(on))
+    if _wid:
+        with _PREV_LOCK:
+            for k, v in list(_PREV.items()):
+                if k[0] in ("d", "dk") and k[1] == _wid and isinstance(v, dict) and "separate" in v:
+                    _PREV[k] = dict(v, separate=bool(on))
+    return ok
 
 
 def _window_static(name):
@@ -1527,11 +1672,20 @@ def _h_add_here(target=None, _wid=None):
 
 def _h_adaptive(id=None, first=None, last=None, deck=None, _wid=None):
     """The 10-minute rows of the zoomed days for one widget (providers.adaptive, as the window)."""
+    from ..details.logic.search_filter import search_scope
+
     d = _def_of(id)
     if d is None:
         return None
     t = d.get("type")
-    r = providers.adaptive(_deck_of(d, deck), int(d.get("time_span", -1)), first, last, source=t) or {}
+    sq = str(d.get("search_query") or "").strip()
+    prev = getattr(providers._OWN, "d", None)
+    providers._OWN.d = d
+    try:
+        with search_scope(sq):
+            r = providers.adaptive(_deck_of(d, deck), int(d.get("time_span", -1)), first, last, source=t) or {}
+    finally:
+        providers._OWN.d = prev
     if not r.get("bounds") or (r.get("added_only") and t != "added"):
         return None
     return {"data": r.get(t), "bounds": r.get("bounds"), "times": r.get("times")}
@@ -1566,10 +1720,19 @@ def _h_zoom_follow(src=None, ids=None, d0=None, d1=None, deck=None, _wid=None):
 
 def _h_review_events(id=None, t0=0, t1=0, deck=None, _wid=None):
     """One dot per review (review_dots): the reviews of the widget's deck between t0 and t1 (ms)."""
+    from ..details.logic.search_filter import search_scope
+
     d = _def_of(id)
     if d is None:
         return None
-    return providers.review_events(_deck_of(d, deck), t0, t1)
+    sq = str(d.get("search_query") or "").strip()
+    prev = getattr(providers._OWN, "d", None)
+    providers._OWN.d = d
+    try:
+        with search_scope(sq):
+            return providers.review_events(_deck_of(d, deck), t0, t1)
+    finally:
+        providers._OWN.d = prev
 
 
 def _h_chart_help(wtype=None, _wid=None):
@@ -1742,7 +1905,7 @@ _HANDLERS = {"hello": (_h_hello, False), "intro_done": (_h_intro_done, False), "
              "natural": (_h_natural, False), "hm_expanded": (_h_hm_expanded, False), "chip": (_h_chip, False), "drop": (_h_drop, False),
              "resize": (_h_resize, False), "gap": (_h_gap, False), "add_here": (_h_add_here, False),
              "adaptive": (_h_adaptive, True), "zoom_follow": (_h_zoom_follow, True), "chart_help": (_h_chart_help, False), "collapse": (_h_collapse, False), "dpr": (_h_dpr, False), "onigiri_fit": (_h_onigiri_fit, False), "onigiri_relayout": (_h_onigiri_relayout, False),
-             "set_search_filter": (_h_set_search_filter, False)}
+             "set_search_filter": (_h_set_search_filter, False), "dialog_answer": (_h_dialog_answer, False)}
 
 
 def _on_message(handled, message, context):
@@ -1796,69 +1959,25 @@ def _on_message(handled, message, context):
         return (True, None)
     fn, background = entry
     from . import startup_probe as _probe
-    from .trace import traces_on as _traces_on
+    from .bridge import dispatch_bridge_request
 
-    _t0 = time.perf_counter()
-    if background:
-        from .bridge import _js as _bg_js
+    wid_s = f" id={args.get('id')}" if "id" in args else ""
 
-        span = {}
+    def _on_bg_done(t_done, t0):
+        if _probe._s["on"]:
+            _probe._log(f"t={_probe._ms():.0f}ms pinned {cmd} (background) answered after {(t_done - t0) * 1000:.0f}ms")
 
-        def _run():
-            span["start"] = time.perf_counter()
-            try:
-                res = ui_first(fn, **args)
-                t_s0 = time.perf_counter()
-                js_val = _bg_js(res)
-                span["ser_ms"] = 1000 * (time.perf_counter() - t_s0)
-                span["bytes"] = len(js_val)
-                return js_val
-            finally:
-                span["end"] = time.perf_counter()
-
-        def done(fut):
-            t_done = time.perf_counter()
-            if _probe._s["on"]:
-                _probe._log(f"t={_probe._ms():.0f}ms pinned {cmd} (background) answered after {(t_done - _t0) * 1000:.0f}ms")
-            try:
-                js_val = fut.result()
-                ser_ms = span.get("ser_ms", 0.0)
-                nbytes = span.get("bytes", len(js_val))
-                eval_ms = _eval_js(True, js_val)
-            except Exception as e:
-                log_error(f"web pinned {cmd!r}: {e!r}")
-                if is_stale_import(e):
-                    ask_restart(e)
-                ser_ms, eval_ms, nbytes = answer(False, repr(e))
-            ms = 1000 * (time.perf_counter() - _t0)
-            if _traces_on() and (ms >= 15 or cmd in ("data", "stats", "adaptive", "zoom_follow")):
-                st, en = span.get("start", _t0), span.get("end", _t0)
-                run_only = max(0.0, 1000 * (en - st) - ser_ms)
-                wid_s = f" id={args.get('id')}" if "id" in args else ""
-                trace(
-                    f"PERFTRACE pinned_bridge {cmd}{wid_s} bg total={ms:.0f}ms wait={1000 * (st - _t0):.0f}ms"
-                    f" run={run_only:.0f}ms ser_bg={ser_ms:.1f}ms ui={1000 * (t_done - en):.0f}ms"
-                    f" eval={eval_ms:.1f}ms kb={nbytes / 1024:.1f}"
-                )
-
-        from .ui_share import ui_first
-
-        mw.taskman.run_in_background(_run, on_done=done)
-    else:
-        try:
-            res = _probe.timed(f"pinned {cmd}", fn, **args)
-            run_ms = 1000 * (time.perf_counter() - _t0)
-            ser_ms, eval_ms, nbytes = answer(True, res)
-        except Exception as e:
-            log_error(f"web pinned {cmd!r}: {e!r}")
-            if is_stale_import(e):
-                ask_restart(e)
-            run_ms = 1000 * (time.perf_counter() - _t0)
-            ser_ms, eval_ms, nbytes = answer(False, repr(e))
-        ms = 1000 * (time.perf_counter() - _t0)
-        if _traces_on() and ms >= 10:
-            trace(
-                f"PERFTRACE pinned_bridge {cmd} ui total={ms:.0f}ms run={run_ms:.1f}ms"
-                f" ser={ser_ms:.1f}ms eval={eval_ms:.1f}ms kb={nbytes / 1024:.1f}"
-            )
+    dispatch_bridge_request(
+        cmd,
+        args,
+        fn,
+        background=background,
+        eval_js=_eval_js,
+        log_prefix="web pinned",
+        trace_prefix="pinned_bridge",
+        trace_label=f"{cmd}{wid_s}",
+        always_trace_cmds=("data", "stats", "adaptive", "zoom_follow"),
+        on_bg_done=_on_bg_done,
+        ui_call=lambda f, **kw: _probe.timed(f"pinned {cmd}", f, **kw),
+    )
     return (True, None)

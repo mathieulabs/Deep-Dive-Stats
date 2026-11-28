@@ -231,9 +231,10 @@ def populate_full_cache(cfg, range_type, min_rev_id=None, min_card_id=None, hier
             ctx["fsrs"] = agg["fsrs"]
 
             fd_total = sum(agg["future"].values())
+            _today = getattr(getattr(mw.col, "sched", None), "today", 0) if getattr(mw, "col", None) else 0
             ctx["future_due"] = {
                 "distribution": agg["future"], "total": fd_total,
-                "average": fd_total / max(1, 365), "tomorrow": agg["future"].get(1, 0), "max_days": 3650
+                "average": fd_total / max(1, 365), "tomorrow": agg["future"].get(_today + 1, agg["future"].get(1, 0)), "max_days": 3650
             }
     return results, hier_map
 

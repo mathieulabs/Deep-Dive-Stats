@@ -204,20 +204,22 @@ def fetch_card_counts(provider_cls, addon_config, deck_id=None, is_deleted=False
         if sched_status in merged:
             merged[sched_status] += count
 
-    if not hasattr(provider_cls, "_session_deleted_count"):
-        provider_cls._session_deleted_count = (
-            mw.col.db.scalar(
-                """
-                SELECT COUNT(DISTINCT revlog.cid)
-                FROM revlog
-                LEFT JOIN cards ON revlog.cid = cards.id
-                WHERE cards.id IS NULL
-                """
+    if deck_id is None:
+        if not hasattr(provider_cls, "_session_deleted_count"):
+            provider_cls._session_deleted_count = (
+                mw.col.db.scalar(
+                    """
+                    SELECT COUNT(DISTINCT revlog.cid)
+                    FROM revlog
+                    LEFT JOIN cards ON revlog.cid = cards.id
+                    WHERE cards.id IS NULL
+                    """
+                )
+                or 0
             )
-            or 0
-        )
-
-    counts["deleted"] = provider_cls._session_deleted_count
+        counts["deleted"] = provider_cls._session_deleted_count
+    else:
+        counts["deleted"] = 0
     counts["total"] = sum(counts[k] for k in ("new", "learn", "relearn", "young", "mature", "suspended", "buried", "deleted"))
     counts["merged"] = merged
     return counts

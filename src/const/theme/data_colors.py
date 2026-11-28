@@ -32,6 +32,8 @@ STAT_KEY_TO_COLOR_KEY = {
     'Dash_Show_Cards_Buried': 'Color_Buried',
     'Dash_Show_Cards_Deleted': 'Color_Deleted',
     'Dash_Show_Due_Today': 'Color_Future_Due',
+    'Dash_Show_Due_Tomorrow': 'Color_Future_Due',
+    'Dash_Show_Upcoming_Due': 'Color_Future_Due',
     'Dash_Show_Backlog': 'Color_Backlog',
     'Dash_Show_Avg_Retrievability': 'Color_Good',
     'Dash_Show_Avg_Stability': 'Color_Easy',
@@ -44,13 +46,6 @@ STAT_KEY_TO_COLOR_KEY = {
     'Deep_Dive_Show_Ret_Mature': 'Color_Mature',
     'Deep_Dive_Show_Streak': 'Color_Streak',
     'Deep_Dive_Show_Active_Days': 'Color_Active_Days',
-}
-
-RETENTION_SERIES_COLOR_KEY = {
-    "all": 'Color_Retention',
-    "young": 'Color_Young',
-    "mature": 'Color_Mature',
-    "true": 'Color_Cram',
 }
 
 COLOR_DEFAULTS: DataColorsDict = {
@@ -81,4 +76,3 @@ COLOR_DEFAULTS: DataColorsDict = {
     'Color_Gradient_High': '#4cd964',
     'Heatmap_Color': '#3b82f6',
 }
-from .types import DataColorsDict

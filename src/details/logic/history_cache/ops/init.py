@@ -49,7 +49,6 @@ def on_profile_switch(cache, cache_cls, *args, **kwargs):
     cache._is_initializing = False
     cache._init_callbacks = []
     cache._init_deferred_hook_installed = False
-    cache._deferred_warmup_priority = []
     cache._hier_cache_data = None
     cache._hier_cache_invalidated = False
     cache._hier_prewarm_scheduled = False
@@ -161,12 +160,6 @@ def init_async(cache_cls, callback=None):
                 tag="CACHE",
             )
 
-            instance.schedule_deferred_full_warmup(
-                delay_ms=1500,
-                batch_size=24,
-                budget_ms=10,
-                priority_deck_ids=[None],
-            )
             instance.schedule_background_checks()
             instance._schedule_hierarchy_prewarm(delay_ms=150)
             mw.taskman.run_in_background(instance._prewarm_session_deleted_count)

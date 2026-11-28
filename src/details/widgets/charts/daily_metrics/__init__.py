@@ -66,10 +66,18 @@ def variation_colors(cfg):
 
 
 def _color(cfg, key):
-    """A first value; the chart reads it again for its own place (refresh_data_colors)."""
+    """Resolve data colour for the active surface ('pinned' when rendering a pinned widget, else 'details')."""
     from ....ui import get_color
 
-    return get_color(cfg.config, key, "details")
+    ctx = "details"
+    try:
+        from .....web_ui import providers as _p
+
+        if getattr(_p._OWN, "d", None) is not None:
+            ctx = "pinned"
+    except Exception:
+        pass
+    return get_color(cfg.config, key, ctx)
 
 
 def _ratings_series(cfg):

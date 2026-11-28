@@ -18,7 +18,7 @@
       this._resize();
     }
     _resize(){
-      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h, dpr = f.dpr;
+      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       this.w = w; this.h = h;
     }
     indexAt(mx, my){
@@ -163,7 +163,7 @@
       return {
         update: function(data){
           const old = chart.payload, had = old && old.data && GROUPS.some(function(g){ return (old.data[g[0]] || []).some(function(v){ return v > 0; }); });
-          if (ctx.animate && !had){ chart.progress = 0; state.start = null; }
+          if (ctx.animate && !DD._noAnim && !had){ chart.progress = 0; state.start = null; }
           else if (ctx.animate && !DD._noAnim){ const v = chart.morph && chart.view; chart.morph = {from: v ? Object.assign({}, old, chart.view) : old, fromMax: v ? chart.view.axisMax : null, start: null, k: DD.calm ? DD.calm() : 1}; }
           if (DD.dev) DD.trace('ANIMTRACE distribution update: ' + (chart.morph && chart.morph.start === null ? 'morph' : !had ? 'intro' : 'NO ANIMATION (noAnim=' + !!DD._noAnim + ')'));
           chart.payload = data; state.last = true; DD.frame.kick(); },

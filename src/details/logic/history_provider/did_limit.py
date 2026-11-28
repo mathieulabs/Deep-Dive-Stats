@@ -19,8 +19,11 @@ class DidLimitMixin:
 
     @staticmethod
     def _base_did_limit(addon_config, deck_id, sql_id_list):
+        from ....utils import home_deck_sql
+
+        home = home_deck_sql()
         if deck_id == -1:
-             return "AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IS NULL"
+             return f"AND {home} IS NULL"
         elif deck_id in [0, "0", None]:
              from ....utils import excluded_not_in_clause
              return excluded_not_in_clause(addon_config.config.get(Config.EXCLUDED_DECKS, []))
@@ -28,7 +31,7 @@ class DidLimitMixin:
              all_decks = mw.col.decks.all_names_and_ids()
              dids = [d.id for d in all_decks if d.name == deck_id or d.name.startswith(deck_id + "::")]
              if not dids: return ""
-             return f"AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IN {sql_id_list(dids)}"
+             return f"AND {home} IN {sql_id_list(dids)}"
         elif isinstance(deck_id, list):
              # Multi-deck selection: list of int deck IDs and/or "deleted" token
              from ....utils import sql_id_list as _afi2
@@ -44,9 +47,9 @@ class DidLimitMixin:
                  return ""  # empty selection = no filter
              parts = []
              if all_dids:
-                 parts.append(f"(CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IN {_afi2(list(all_dids))}")
+                 parts.append(f"{home} IN {_afi2(list(all_dids))}")
              if include_deleted:
-                 parts.append("(CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IS NULL")
+                 parts.append(f"{home} IS NULL")
              if len(parts) == 1:
                  return f"AND {parts[0]}"
              return f"AND ({' OR '.join(parts)})"
@@ -56,6 +59,6 @@ class DidLimitMixin:
              except Exception:
                  # The selected deck no longer exists: match no cards instead of crashing.
                  return "AND 0"
-             return f"AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IN {sql_id_list(dids)}"
+             return f"AND {home} IN {sql_id_list(dids)}"
 
 

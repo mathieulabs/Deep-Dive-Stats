@@ -115,14 +115,14 @@
     if (lead) vbox.appendChild(lead);
     vbox.appendChild(v);
     let last = 0, timer = 0;
-    function send(){ last = Date.now(); oninput(Number(r.value)); }
+    function send(done){ last = Date.now(); oninput(Number(r.value), !!done); }
     r.oninput = function(){
       S.dragging = true;
       v.textContent = fmt(Number(r.value));
       clearTimeout(timer);
-      if (Date.now() - last > 60) send(); else timer = setTimeout(send, 60);
+      if (Date.now() - last > 60) send(false); else timer = setTimeout(function(){ send(false); }, 60);
     };
-    r.onchange = function(){ clearTimeout(timer); S.dragging = false; send(); };
+    r.onchange = function(){ clearTimeout(timer); S.dragging = false; send(true); };
     // the value before the slider: the slider ends at the right edge, in line with the switches
     box.appendChild(vbox); box.appendChild(r);
     return box;
@@ -413,10 +413,15 @@
     const K = S.K, sec = section(T('Pinned Widgets'),
       T('Each widget also has its own settings (title, deck, time span, style): right click it, then {settings}.', {settings: T('Settings')}));
     const off = !!S.g.pinned_off;
-    sec.appendChild(field(T('Main Menu: Above Stats Line'), T("Displays pinned widgets above Anki's study summary (Studied X cards...)."),
+    sec.appendChild(field(T("Hide Anki's Stats Line"), T("Hides Anki's default study summary (Studied X cards...) on the main screen."),
       sw(gv(K.PINNED_POSITION_TOP), function(v){ setG(K.PINNED_POSITION_TOP, v); }, off), {off: off}));
+    const rawOv = gv(K.PINNED_SHOW_IN_OVERVIEW);
+    const ovMode = (rawOv === false || rawOv === 'off') ? 'off' : (rawOv === 'non_empty' ? 'non_empty' : 'always');
+    const ovOn = ovMode !== 'off';
+    sec.appendChild(field(T('Show on Deck Overview'), T('Controls whether pinned widgets appear on the deck overview and congratulations screens.'),
+      seg(ovMode, [['always', T('Always')], ['non_empty', T('Hide if empty')], ['off', T('Off')]], function(v){ setG(K.PINNED_SHOW_IN_OVERVIEW, v); }, off), {off: off}));
     sec.appendChild(field(T('Deck View: Above Study Button'), T("Displays pinned widgets above the 'Study Now' button in the deck overview."),
-      sw(gv(K.PINNED_POSITION_TOP_DECK), function(v){ setG(K.PINNED_POSITION_TOP_DECK, v); }, off), {off: off}));
+      sw(gv(K.PINNED_POSITION_TOP_DECK), function(v){ setG(K.PINNED_POSITION_TOP_DECK, v); }, off || !ovOn), {off: off || !ovOn}));
     sec.appendChild(field(T('Collapsible Charts'), null,
       sw(gv(K.PINNED_CHARTS_COLLAPSIBLE), function(v){ setG(K.PINNED_CHARTS_COLLAPSIBLE, v); }, off), {off: off}));
     sec.appendChild(field(T("Period and deck labels next to the charts' titles"), T('A label such as "Past Month" by each chart\'s title; a click on it changes the period or the deck.'),
@@ -843,9 +848,9 @@
     sec.appendChild(field(L('Style:'), null, styleCtl));
     const off = !s.enabled;
     sec.appendChild(field(T('Background tone'), T('How much deeper than the theme color the window background is.'),
-      slider(s.tone, 0, 100, 1, pct, function(v){ call('backdrop', {action: 'slider', key: 'tone', value: v}, 'backdrop', {quiet: true}); }), {off: off}));
+      slider(s.tone, 0, 100, 1, pct, function(v, done){ call('backdrop', {action: 'slider', key: 'tone', value: v}, 'backdrop', {quiet: !done}); }, off), {off: off}));
     sec.appendChild(field(T('Glow'), null,
-      slider(s.glow, 0, 100, 1, pct, function(v){ call('backdrop', {action: 'slider', key: 'glow', value: v}, 'backdrop', {quiet: true}); }), {off: off}));
+      slider(s.glow, 0, 100, 1, pct, function(v, done){ call('backdrop', {action: 'slider', key: 'glow', value: v}, 'backdrop', {quiet: !done}); }, off), {off: off}));
     const auto = el('button', 'dds-link', T('Auto'));
     auto.title = T("Go back to the theme's accent color.");
     auto.disabled = B.auto;

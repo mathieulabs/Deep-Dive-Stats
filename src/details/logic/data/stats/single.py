@@ -23,17 +23,20 @@ def fetch_deck_stats(deck_id, tabs_config, excluded_dids, show_trends, week_star
     stats_data = []
 
 
+    from .....utils import home_deck_sql
+
+    home = home_deck_sql()
     child_ids = []
     if is_collection:
         did_filter = build_collection_did_limit(excluded_dids)
     elif deck_id is None:
-        did_filter = "AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IS NULL"
+        did_filter = f"AND {home} IS NULL"
     else:
         child_ids = mw.col.decks.deck_and_child_ids(deck_id)
         if len(child_ids) == 1:
-            did_filter = f"AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) = {deck_id}"
+            did_filter = f"AND {home} = {deck_id}"
         else:
-            did_filter = f"AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IN ({','.join(map(str, child_ids))})"
+            did_filter = f"AND {home} IN ({','.join(map(str, child_ids))})"
 
     limit = 0
     remaining_new = 0
@@ -81,15 +84,28 @@ def fetch_deck_stats(deck_id, tabs_config, excluded_dids, show_trends, week_star
             remaining_new = 0
             max_days = None
 
+    total_tab = None
+    other_tabs = []
+    for tab in tabs_config:
+        if tab.get("range") == Period.TOTAL:
+            total_tab = tab
+        else:
+            other_tabs.append(tab)
+
+    if pin_top:
+        ordered_tabs = ([total_tab] if total_tab else []) + other_tabs
+    else:
+        ordered_tabs = other_tabs + ([total_tab] if total_tab else [])
+
     # No cache for a deck with subdecks: the cache is indexed by single deck ids.
     _cacheable = {Period.TOTAL, Period.YEAR, Period.MONTH, Period.WEEK, Period.TWO_WEEKS, Period.TODAY, Period.YESTERDAY, LAST_YEAR}
-    if deck_id is not None and not is_collection and not child_ids:
+    if deck_id is not None and not is_collection and len(child_ids) <= 1:
         from ...history_cache import GlobalHistoryCache
         from ...logger import log_debug
         ghc = GlobalHistoryCache()
         if ghc.is_initialized and deck_id in ghc.cache:
             c_s, l_s = get_deck_streaks(deck_id, start_ms=0, end_ms=None)
-            for tab_config in tabs_config:
+            for tab_config in ordered_tabs:
                 range_type = tab_config.get("range", Period.WEEK)
                 if range_type not in _cacheable:
                     continue  # Skip short ranges, SQL handles these
@@ -125,11 +141,11 @@ def fetch_deck_stats(deck_id, tabs_config, excluded_dids, show_trends, week_star
                 prev_res = [0]*13
                 if show_trends and range_type != Period.TOTAL:
                     p_start_ms, p_end_ms = _tp_start, _tp_end
-
-                    p_lb, p_ub = resolve_prev_exact_bounds(p_start_ms, p_end_ms)
-
-                    prev_ctx = ghc.get_context(deck_id, Period.CUSTOM, cfg=None,
-                        custom_type="exact", start_date_str=p_lb, end_date_str=p_ub)
+                    prev_ctx = None
+                    if p_start_ms > 0 and p_end_ms > 0:
+                        p_lb, p_ub = resolve_prev_exact_bounds(p_start_ms, p_end_ms)
+                        prev_ctx = ghc.get_context(deck_id, Period.CUSTOM, cfg=None,
+                            custom_type="exact", start_date_str=p_lb, end_date_str=p_ub)
 
                     if prev_ctx:
                         ps = prev_ctx.get("stats", {})
@@ -165,25 +181,12 @@ def fetch_deck_stats(deck_id, tabs_config, excluded_dids, show_trends, week_star
                     "is_from_cache": True
                 })
             # Only skip SQL if ALL cacheable tabs got cache hits
-            cacheable_tabs = [t for t in tabs_config if t.get("range") in _cacheable]
+            cacheable_tabs = [t for t in ordered_tabs if t.get("range") in _cacheable]
             log_debug(f"[LOADER] Cache results: {len(stats_data)} / {len(cacheable_tabs)} cacheable tabs hit", tag="LOADER")
-            if stats_data and len(stats_data) == len(cacheable_tabs) and len(cacheable_tabs) == len(tabs_config):
+            if stats_data and len(stats_data) == len(cacheable_tabs) and len(cacheable_tabs) == len(ordered_tabs):
                 return stats_data
             # Mixed or partial, fall through to SQL for all tabs
             stats_data = []
-
-    total_tab = None
-    other_tabs = []
-    for tab in tabs_config:
-        if tab.get("range") == Period.TOTAL:
-            total_tab = tab
-        else:
-            other_tabs.append(tab)
-
-    if pin_top:
-        ordered_tabs = ([total_tab] if total_tab else []) + other_tabs
-    else:
-        ordered_tabs = other_tabs + ([total_tab] if total_tab else [])
 
     # Pre-compute streaks ONCE for this deck (reused across all tabs)
     if is_collection:
@@ -220,14 +223,16 @@ def fetch_deck_stats(deck_id, tabs_config, excluded_dids, show_trends, week_star
         prev_res = [deck_id or 0] + [0] * 12
         if show_trends and range_type != Period.TOTAL:
             p_start_ms, p_end_ms = _tp_start, _tp_end
-            from ...history_cache import GlobalHistoryCache
+            prev_ctx = None
+            if (is_collection or deck_id is not None) and p_start_ms > 0 and p_end_ms > 0:
+                from ...history_cache import GlobalHistoryCache
 
-            ghc = GlobalHistoryCache()
-            p_lb, p_ub = resolve_prev_exact_bounds(p_start_ms, p_end_ms)
+                ghc = GlobalHistoryCache()
+                p_lb, p_ub = resolve_prev_exact_bounds(p_start_ms, p_end_ms)
 
-            lookup_id = deck_id if not is_collection else None
-            prev_ctx = ghc.get_context(lookup_id, Period.CUSTOM, cfg=None,
-                                       custom_type="exact", start_date_str=p_lb, end_date_str=p_ub)
+                lookup_id = deck_id if not is_collection else None
+                prev_ctx = ghc.get_context(lookup_id, Period.CUSTOM, cfg=None,
+                                           custom_type="exact", start_date_str=p_lb, end_date_str=p_ub)
 
             if prev_ctx:
                 ps = prev_ctx.get("stats", {})
@@ -269,7 +274,9 @@ def _period_stats(start_ms, end_ms, did_filter):
     give, but read in slices (see revlog_slices) and grouped by day for the active days.
     The deck filter is on cards, joined to each review, so SQLite reads every review
     either way: slicing costs nothing more."""
-    id_ms = "(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)"
+    from .....utils import revlog_ms_sql
+
+    id_ms = revlog_ms_sql()
     slices = scan_slices(start_ms, end_ms)
     rows = sliced_all(lambda part: f"""
         SELECT

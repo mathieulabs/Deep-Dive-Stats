@@ -66,9 +66,11 @@ def capture_db_fingerprint(cache):
     """Cheap DB fingerprint to catch deletes/imports when max(id) is unchanged."""
     try:
         rev_count, rev_sum = mw.col.db.first("SELECT count(*), sum(id) FROM revlog") or (0, 0)
-        card_count, card_sum = mw.col.db.first("SELECT count(*), sum(id) FROM cards") or (0, 0)
-        did_count = mw.col.db.scalar("SELECT count(DISTINCT did) FROM cards") or 0
-        card_state = mw.col.db.first("SELECT sum(did), sum(queue), sum(type), sum(ivl), sum(due), sum(mod) FROM cards") or (0,) * 6
+        card_row = mw.col.db.first(
+            "SELECT count(*), sum(id), count(DISTINCT did), sum(did), sum(queue), sum(type), sum(ivl), sum(due), sum(mod) FROM cards"
+        ) or (0,) * 9
+        card_count, card_sum, did_count = card_row[0], card_row[1], card_row[2]
+        card_state = card_row[3:]
         try:
             cache._last_placement_fp = (int(card_count or 0), int(card_sum or 0), int(card_state[0] or 0))
         except Exception:

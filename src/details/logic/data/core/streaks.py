@@ -90,19 +90,24 @@ def get_deck_streaks(deck_id, start_ms=0, end_ms=None, excluded_dids=None):
     If end_ms is None, uses current time.
     Returns: (current_streak, longest_streak) tuple of integers.
     """
+    key_end = end_ms
     if end_ms is None:
         end_ms = int(time.time() * 1000)
 
-    key = _cache_key(deck_id, start_ms, end_ms, excluded_dids)
+    key = _cache_key(deck_id, start_ms, key_end, excluded_dids)
     now = time.time()
     if key in _streak_cache:
         ts, result = _streak_cache[key]
         if now - ts < _STREAK_CACHE_TTL:
             return result
 
+    from .....utils import home_deck_sql, revlog_id_range_sql, revlog_ms_sql
+
+    home = home_deck_sql()
+    rev_ms = revlog_ms_sql()
     if deck_id is not None:
         dids = mw.col.decks.deck_and_child_ids(deck_id)
-        did_limit = f"AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IN {sql_id_list(dids)}"
+        did_limit = f"AND {home} IN {sql_id_list(dids)}"
     else:
         from .....utils import excluded_not_in_clause
         did_limit = excluded_not_in_clause(excluded_dids)
@@ -114,19 +119,21 @@ def get_deck_streaks(deck_id, start_ms=0, end_ms=None, excluded_dids=None):
     if did_limit_has_no_cards(did_limit):
         days = []
     else:
+        range_sql = revlog_id_range_sql(start_ms, end_ms)
         slices = scan_slices(start_ms, end_ms)
         rows = sliced_all(lambda part: f"""
-            SELECT DISTINCT {get_logical_day_sql("(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)")}
+            SELECT DISTINCT {get_logical_day_sql(rev_ms)}
             FROM revlog
             LEFT JOIN cards ON revlog.cid = cards.id
             WHERE revlog.type < {REVLOG_RESCHED}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+            AND {range_sql}
             {did_limit} {excluded_days_clause()} {part}
         """, slices, 1)
         days = sorted((r[0] for r in rows), reverse=True)
     result = _compute_streaks_from_days(days, end_ms)
 
+    if len(_streak_cache) > 256:
+        _streak_cache.clear()
     _streak_cache[key] = (now, result)
     return result
 
@@ -146,15 +153,19 @@ def get_all_deck_streaks(did_limit=""):
 
     end_ms = int(now * 1000)
 
+    from .....utils import home_deck_sql, revlog_ms_sql
+
+    home = home_deck_sql()
+    rev_ms = revlog_ms_sql()
     slices = scan_slices()
     rows = sliced_all(lambda part: f"""
-        SELECT (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END),
-               {get_logical_day_sql("(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)")} as day_idx
+        SELECT {home},
+               {get_logical_day_sql(rev_ms)} as day_idx
         FROM revlog
         LEFT JOIN cards ON revlog.cid = cards.id
         WHERE revlog.type < {REVLOG_RESCHED}
         {did_limit} {excluded_days_clause()} {part}
-        GROUP BY (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), day_idx
+        GROUP BY {home}, day_idx
     """, slices, 2)
     rows.sort(key=lambda r: (r[0] is None, r[0] or 0, -r[1]))
 

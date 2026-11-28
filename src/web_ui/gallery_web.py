@@ -26,7 +26,7 @@ _WEB_DIR = "src/web_ui/web"
 _CSS = ["dd.css", "settings.css"]
 _JS = ["dd-core.js", "stats.js", "charts/activity.js", "charts/dots.js", "charts/hover.js", "charts/zoom_camera.js", "charts/discrete.js",
        "charts/hourly.js", "charts/buttons.js", "charts/pie.js", "charts/retention.js", "charts/heatmap.js",
-       "charts/extras.js", "charts/curves.js", "app.js", "settings.js", "deck_picker.js", "text_editor.js", "gallery_page.js"]
+       "charts/extras.js", "charts/curves.js", "app.js", "settings.js", "deck_picker.js", "text_editor.js", "dialogs.js", "gallery_page.js"]
 CHART_DRAW = (440, 269)  # a chart is drawn at a widget's size, then shrunk into its tile (its text keeps its proportions)
 
 
@@ -61,10 +61,7 @@ def _run(model, parent):
         page.deleteLater()
 
 
-def _url(addon, name):
-    from urllib.parse import quote
-
-    return f"/_addons/{quote(addon)}/{_WEB_DIR}/{name}"
+from .web_host import asset_url as _url
 
 
 class WebGallery(QDialog):
@@ -127,12 +124,9 @@ class WebGallery(QDialog):
     # -- the page's state -----------------------------------------------------------------------
 
     def _init(self):
-        from ..i18n import web_catalog
+        from .web_host import web_i18n
 
-        try:
-            i18n = web_catalog()
-        except Exception:
-            i18n = {}
+        i18n = web_i18n()
         try:
             from . import providers
 
@@ -145,29 +139,33 @@ class WebGallery(QDialog):
 
     def _tile(self, t):
         pw, ph = self.model.inner(t)
+        view = None
+        if t.saved_def:
+            sd = t.saved_def.get("settings") if isinstance(t.saved_def.get("settings"), dict) else {}
+            if t.choice.widget_type == "card_counts":
+                if "bars_view" in sd:
+                    view = "bars" if sd.get("bars_view") else "pie"
+                elif "bars_view" in t.saved_def:
+                    view = "bars" if t.saved_def.get("bars_view") else "pie"
+            else:
+                if "pie_view" in sd:
+                    view = "pie" if sd.get("pie_view") else "bars"
+                elif "pie_view" in t.saved_def:
+                    view = "pie" if t.saved_def.get("pie_view") else "bars"
         return {"id": t.id, "name": t.name, "family": t.family, "show_name": t.show_name, "w": t.pic[0], "h": t.pic[1],
                 "pw": pw, "ph": ph, "pinned": t.pinned, "count": t.count, "marks": t.marks, "search": t.search,
                 "text": t.text, "tip": self.model.tip(t), "type": t.choice.widget_type, "saved": bool(t.saved_id),
-                "preset": t.preset}
+                "preset": t.preset, "view": view}
 
     def _span_options(self):
         """[[value, name]]: the default period, then the tabs' periods (as the period menu)."""
-        from ..const import Period
-        from ..details.logic.tabs import get_tabs_config
-        from ..i18n import N_, tr, tr_name
+        from ..i18n import tr
+        from .web_host import deduped_time_spans
 
         out = [["", tr("Default Period")]]
-        seen = set()
         try:
-            for tab in get_tabs_config(getattr(self.model.manager, "_config_manager", None)):
-                r = tab.get("range")
-                if r is None:
-                    continue
-                days = tab.get("days") if r == Period.CUSTOM else None
-                if r != Period.CUSTOM and r in seen:
-                    continue
-                seen.add(r)
-                out.append([f"{int(r)}:{'' if days is None else int(days)}", tr_name(tab.get("title") or N_("Stats"))])
+            for title, r, days in deduped_time_spans(getattr(self.model.manager, "_config_manager", None)):
+                out.append([f"{r}:{'' if days is None else int(days)}", title])
         except Exception:
             log_swallowed()
         return out
@@ -186,7 +184,7 @@ class WebGallery(QDialog):
         if m.can_choose_span():
             foot["add"] = {"label": tr("Added with:"), "span": self._span_value(), "spans": self._span_options(),
                            "span_tip": tr("The period of the widgets added from here (a widget without a period keeps none)."),
-                           "deck": m.deck_name(), "deck_ids": [str(i) for i in (m.deck_ids or [])],
+                           "deck": m.deck_name(), "deck_ids": None if m.deck_ids is None else [str(i) for i in m.deck_ids],
                            "deck_tip": tr("The decks of the widgets added from here. By default they follow the deck shown.")}
         if m._on_reset is not None:
             if m.toggle:
@@ -203,7 +201,7 @@ class WebGallery(QDialog):
             "sections": [{"key": s["key"], "family": s["family"], "title": s["title"], "head": upper(s["title"]),
                           "hint": s.get("hint"), "tiles": [self._tile(t) for t in s["tiles"]]} for s in m.sections],
             "save_text": any(s["key"] == "saved" for s in m.sections),
-            "foot": foot, "view": self._span_value() + "|" + ",".join(foot["add"]["deck_ids"] if foot["add"] else []),
+            "foot": foot, "view": self._span_value() + "|" + ("*" if m.deck_ids is None else ",".join(foot["add"]["deck_ids"] if foot["add"] else [])),
             "stat_radius": CARD_CORNER_RADIUS_PX, "cancel_text": tr("Cancel"),
         }
 
@@ -288,16 +286,16 @@ class WebGallery(QDialog):
         if t is None or not t.saved_id:
             return False
 
-        def go():
-            from ..details.ui.shared.number_dialog import ask_text
-            from ..i18n import tr
+        from ..i18n import tr
 
-            name = ask_text(tr("Rename Saved Widget"), tr("Its name in Add Widget:"), t.name,
-                            parent=self)
+        def answer(name):
+            name = str(name or "").strip()
             if name:
                 self.model.rename_saved(id, name)
 
-        return self._later(go)
+        self.bridge.ask("text", {"title": tr("Rename Saved Widget"), "label": tr("Its name in Add Widget:"),
+                                 "value": t.name}, answer)
+        return True
 
     def _delete_saved(self, id):
         """My Widgets: a saved widget deleted, once confirmed (the widgets added from it stay)."""
@@ -305,16 +303,16 @@ class WebGallery(QDialog):
         if t is None or not t.saved_id:
             return False
 
-        def go():
-            from aqt.utils import askUser
+        from ..i18n import tr
 
-            from ..i18n import tr
-
-            if askUser(tr("Delete the saved widget \"{name}\"? The widgets already added from it stay.", name=t.name),
-                       parent=self, defaultno=True, title=tr("Delete Saved Widget")):
+        def answer(yes):
+            if yes:
                 self.model.delete_saved(id)
 
-        return self._later(go)
+        self.bridge.ask("confirm", {"title": tr("Delete Saved Widget"), "ok": tr("Delete"),
+                                    "text": tr("Delete the saved widget \"{name}\"? The widgets already added from it stay.",
+                                               name=t.name)}, answer)
+        return True
 
     def _te_data(self):
         from .text_editor import editor_data

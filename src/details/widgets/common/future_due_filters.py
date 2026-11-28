@@ -15,6 +15,8 @@ FUTURE_DUE_LABELS_LONG = (N_("1 month"), N_("3 months"), N_("1 year"), N_("all")
 FD_DAYS_BASE = 1000
 FUTURE_DUE_DEFAULT_DAYS = (31, 90, 365, -1)
 FUTURE_DUE_DAY_CHOICES = (
+    (1, N_("Tomorrow"), N_("1d")),
+    (3, N_("3 days"), N_("3d")),
     (7, N_("1 week"), N_("1w")),
     (14, N_("2 weeks"), N_("2w")),
     (31, N_("1 month"), N_("1m")),

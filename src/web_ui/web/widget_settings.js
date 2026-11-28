@@ -137,12 +137,34 @@
     if (!x){
       const wrap = U.el('div', 'dws-texted');
       wrap.style.cssText = 'display:flex;flex-direction:column;min-height:300px;margin:4px 0 8px';
-      x = editors[n.key] = {wrap: wrap};
+      x = editors[n.key] = {wrap: wrap, key: n.key};
       x.ed = DD.textEditor(wrap, {template: n.v || '', onChange: function(t){
+        x.lastSent = t;
         DD.call('wo_set', {key: n.key, value: t}).catch(fail);
       }});
+      x.lastSent = n.v || '';
+    } else {
+      const want = n.v || '';
+      const active = document.activeElement && x.wrap.contains(document.activeElement);
+      if (!active && want !== x.ed.get() && want !== x.lastSent){
+        x.lastSent = want;
+        x.ed.set(want);
+      }
     }
     return x.wrap;
+  }
+  function flushEditors(){
+    const ps = [];
+    Object.keys(editors).forEach(function(k){
+      const x = editors[k];
+      if (!x || !x.ed) return;
+      const cur = x.ed.get();
+      if (cur !== x.lastSent){
+        x.lastSent = cur;
+        ps.push(DD.call('wo_set', {key: k, value: cur}).catch(fail));
+      }
+    });
+    return Promise.all(ps);
   }
 
   // ---- the window ----
@@ -170,7 +192,7 @@
     while (footEl.firstChild) footEl.removeChild(footEl.firstChild);
     (ST.foot || []).forEach(function(f){
       let b;
-      const press = function(){ odo(f.id); };
+      const press = function(){ if (f.role === 'save') flushEditors().then(function(){ odo(f.id); }); else odo(f.id); };
       if (f.role === 'reset'){
         b = U.btn('', 'dws-reset', press);
         b.appendChild(U.icon('reset'));

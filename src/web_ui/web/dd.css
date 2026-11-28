@@ -2,14 +2,6 @@
 html,body{margin:0;height:100%;background:var(--dd-bg);color:var(--dd-text);font:12px -apple-system,"Segoe UI",sans-serif;}
 body{overflow:auto;}
 #dd-root{min-height:100%;}
-.dd-bar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 12px;background:var(--dd-bg);border-bottom:1px solid var(--dd-border);}
-.dd-grp{display:flex;gap:4px;align-items:center}
-.dd-grp b{color:var(--dd-text-dim);font-weight:500;margin-right:2px}
-:root:root .dd-bar button,.dd-bar select{font:inherit;color:var(--dd-text);background:rgba(128,128,150,.18);border:1px solid var(--dd-border);border-radius:6px;padding:3px 9px;cursor:pointer}
-:root:root .dd-bar button:hover,:root:root .dd-bar button:active,:root:root .dd-bar button:focus,.dd-bar select:hover,.dd-bar select:active,.dd-bar select:focus{border:1px solid var(--dd-border);padding:3px 9px;transform:none;translate:none}
-
-:root:root .dd-bar button.on{background:#5b6cff;color:#fff;border-color:#5b6cff}
-.dd-stats{font:11px Consolas,monospace;color:var(--dd-text-dim);padding:4px 12px;min-height:16px}
 .dd-grid{display:grid;grid-template-columns:repeat(var(--dd-cols,3),1fr);gap:12px;padding:0 27px 16px 29px;grid-auto-rows:330px}
 .dd-card{background:var(--dd-card);border:1px solid var(--dd-card-border,var(--dd-border));border-radius:10px;padding:0 10px 6px;min-width:0;box-sizing:border-box;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,sans-serif}
 .dd-head{display:flex;align-items:center;gap:6px;height:33px;padding-top:3px;margin-left:-2px;box-sizing:border-box;white-space:nowrap}
@@ -54,10 +46,6 @@ body.dd-light .dd-pill.on{background:color-mix(in srgb,var(--dd-ctl-accent,#3b82
 :root:root .dd-cal button:disabled{opacity:.25;cursor:default}
 :root:root .dd-cal button.today{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dd-ctl-accent,#58a6ff) 60%,transparent)}
 :root:root .dd-cal button.on,:root:root .dd-cal button.on:hover{background:var(--dd-ctl-accent,#58a6ff);color:#fff;font-weight:600}
-body.dd-glass{background:radial-gradient(circle at 15% 20%,#4b3fd1 0,transparent 40%),radial-gradient(circle at 85% 30%,#d1407a 0,transparent 38%),radial-gradient(circle at 50% 90%,#1fa5a5 0,transparent 45%),var(--dd-bg);background-attachment:fixed}
-body.dd-light.dd-glass{background:radial-gradient(circle at 15% 20%,#9aa8ff 0,transparent 40%),radial-gradient(circle at 85% 30%,#ffa0c4 0,transparent 38%),radial-gradient(circle at 50% 90%,#8fe0e0 0,transparent 45%),var(--dd-bg)}
-body.dd-glass .dd-card{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.22);backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 6px 24px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.18)}
-body.dd-light.dd-glass .dd-card{background:rgba(255,255,255,.4);border-color:rgba(255,255,255,.7)}
 .dd-tip{position:absolute;left:0;top:0;pointer-events:none;z-index:20;border-radius:6px;border-width:.8px;border-style:solid;padding:5px 10px;font:12px -apple-system,"Segoe UI",sans-serif;white-space:nowrap;display:none;will-change:transform}
 .dd-tip .row{display:flex;align-items:center;gap:8px;line-height:17px}
 .dd-tip .row.header{font-weight:600;justify-content:space-between}
@@ -91,7 +79,6 @@ body.dd-light.dd-glass .dd-card{background:rgba(255,255,255,.4);border-color:rgb
 html,body{overflow:hidden}
 .dd-shell{display:flex;flex-direction:column;height:100vh;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,sans-serif;color:var(--dd-text)}
 .dd-sc-host{padding:18px 22px 0;flex:none}
-.dd-titlerow{display:flex;align-items:center;height:45px;padding:0 27px 0 29px;flex:none;gap:10px}
 .dd-dtitle{font-size:16px;font-weight:700;color:var(--dd-text)}
 .dd-spacer{flex:1}
 :root:root .dd-tb{display:flex;align-items:center;gap:4px;height:24px;padding:0 6px;background:transparent;border:none;color:var(--dd-text);font:inherit;font-size:12px;cursor:pointer;border-radius:6px}
@@ -126,7 +113,6 @@ html.dd-exporting .dd-shell .dd-card{content-visibility:visible}
 /* the table's layout, one control on the bar: its three layouts (table alone, charts with the drawer and "Table",
    charts alone); the separate handle it used to have in the middle of the bar did the same, it is gone */
 .dd-shell:not(.dd-notable) .dd-bottom .dd-spacer{display:block}
-@media (max-width:1100px){:root:root .dd-seg .dd-mid span{display:none}}
 /* View by Deck / Time with the table's buttons on its foot: it keeps its name (a mode, not an option) but in a narrow window */
 :root:root .dd-tbl-foot .dd-view .dd-view-l{display:grid}
 :root:root .dd-tbl-foot .dd-view .dd-view-l span{display:block;grid-area:1/1}
@@ -272,7 +258,7 @@ button,input,select{-webkit-appearance:none;appearance:none;box-shadow:none!impo
 :root:root .dd-table-btn span{font-weight:600}
 :root:root .dd-table-btn.on,:root:root .dd-table-btn.on:hover,:root:root .dd-table-btn.on:active{border-color:var(--dd-btn-accent,#3b82f6);background:color-mix(in srgb,var(--dd-btn-accent,#3b82f6) 20%,transparent)}
 body.dd-light .dd-table-btn.on,body.dd-light .dd-table-btn.on:hover{background:color-mix(in srgb,var(--dd-btn-accent,#3b82f6) 12%,transparent)}
-.dd-shell.tableonly .dd-titlerow,.dd-shell.tableonly .dd-gridwrap,.dd-shell.tableonly .dd-drawerrow{visibility:hidden}
+.dd-shell.tableonly .dd-gridwrap,.dd-shell.tableonly .dd-drawerrow{visibility:hidden}
 
 /* the pinned block's skeleton at Anki's start (pinned.js reveal): the cards and titles shown, the charts held */
 .ddp-skel .ddp-card:not(.ddp-skel-show) .dd-body{visibility:hidden}  /* the heatmap: its empty grid (pinned.js heatIntro) */
@@ -463,6 +449,14 @@ html.dd-exporting .dd-zbar,html.dd-exporting .dd-hbtns,html.dd-exporting .dd-hel
 :root:root .dd-rate-b.on,:root:root .dd-rate-b.on:focus{background:var(--dd-rate-accent,#58a6ff);color:var(--dd-rate-on-accent,#fff);font-weight:600}
 :root:root .dd-rate-b.on:hover,:root:root .dd-rate-b.on:active{background:var(--dd-rate-accent-hover,var(--dd-rate-accent,#58a6ff));color:var(--dd-rate-on-accent,#fff)}
 
+/* a phone-sized window: the text on its own line, the three buttons centred below it */
+@media (max-width:600px){
+  .dd-rate-pill{flex-wrap:wrap;justify-content:center;row-gap:8px;padding:10px 10px 8px 14px;border-radius:16px}
+  .dd-rate-t{flex:1 1 calc(100% - 40px);min-width:0;margin-right:0;line-height:1.35}
+}
+/* touch: buttons as tall as the bar's (38px), easier to hit */
+:root:root .dd-touch .dd-rate-b,:root:root .dd-touch .dd-rate-b:focus,:root:root .dd-touch .dd-rate-b:hover,:root:root .dd-touch .dd-rate-b:active{height:38px;padding:0 16px;border-radius:19px}
+
 /* pinned widgets in Anki's page (pinned.js) */
 .ddp{font:12px -apple-system,"Segoe UI",sans-serif;color:var(--dd-text);text-align:left}
 .ddp .dd-pinb{display:none}
@@ -506,10 +500,11 @@ html.dd-exporting .dd-zbar,html.dd-exporting .dd-hbtns,html.dd-exporting .dd-hel
 .ddp-plus path{stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
 .ddp-gaphandle{cursor:ns-resize;color:var(--dd-text)}
 .ddp-gaphandle i{position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;border-radius:1px;background:currentColor;opacity:0}
-.ddp-gaphandle.on i{opacity:.43}
+.ddp-gaphandle.on i{right:44px;opacity:.43}
 .ddp-gaphandle b{position:absolute;top:50%;width:26px;height:5px;margin:-2.5px 0 0 -13px;border-radius:2.5px;background:currentColor;opacity:.29}
 .ddp-gaphandle.on b{opacity:.55}
-.ddp-gaphandle em{position:absolute;right:0;top:50%;transform:translateY(-50%);font:600 10px "Segoe UI",sans-serif;font-style:normal;opacity:.75}
+.ddp-gaphandle em{position:absolute;right:0;top:50%;transform:translateY(-50%);font:600 10px "Segoe UI",sans-serif;font-style:normal;white-space:nowrap;opacity:.75}
+.ddp-gaphandle:not(.on) em{display:none}
 .ddp .ddp-dragsrc{opacity:.35}
 .ddp-ghost{opacity:.85;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .ddp-grip{position:absolute;z-index:50;width:16px;height:26px;border-radius:5px;cursor:grab;color:var(--dd-text);display:none}
@@ -641,7 +636,8 @@ body.dd-dragging .dd-plot,body.dd-dragging .dd-plot *{pointer-events:none!import
 :root:root .dd-dp-row.dd-dp-cur,:root:root .dd-dp-row:hover{background-color:var(--dd-hover,rgba(128,128,128,.14))}
 /* the tree: a thin line for each level above the deck (16 px apart), a caret on a deck with decks under it */
 :root:root .dd-dp-row{display:flex;align-items:center;gap:4px;background-image:repeating-linear-gradient(90deg,color-mix(in srgb,var(--dd-text) 14%,transparent) 0 1px,transparent 1px 16px);background-size:calc(var(--d,0) * 16px) 100%;background-position:15px 0;background-repeat:no-repeat}
-.dd-dp-caret{flex:none;width:12px;font-size:10px;color:var(--dd-text-dim);text-align:center}
+.dd-dp-caret{flex:none;width:16px;height:18px;line-height:18px;margin:-3px 0 -3px -2px;border-radius:4px;font-size:10px;color:var(--dd-text-dim);text-align:center}
+.dd-dp-parent .dd-dp-caret:hover{background:color-mix(in srgb,var(--dd-text) 12%,transparent);color:var(--dd-text)}
 .dd-dp-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 :root:root .dd-dp-row.dd-dp-parent .dd-dp-name{font-weight:600}
 :root:root .dd-dp-row.on .dd-dp-name,:root:root .dd-dp-all.on span{color:var(--dd-accent,#3b82f6);font-weight:700}
@@ -829,7 +825,6 @@ html.dd-touch .dd-shell .dd-head{height:38px}
 @media (max-width:1080px){
   html.dd-touch .dd-shell .dd-sc-host{padding:12px 14px 0}
   html.dd-touch .dd-grid{padding:0 14px 14px;gap:10px}
-  html.dd-touch .dd-titlerow{padding:0 14px}
   html.dd-touch .dd-bottom{padding:6px 12px 8px;gap:6px}
 }
 @media (max-width:720px){
@@ -850,7 +845,6 @@ html.dd-touch .dd-shell .dd-head{height:38px}
   html.dd-touch .dd-grid{padding:4px 10px 16px;gap:10px}
   html.dd-touch .dd-card{padding:0 8px 6px}
   html.dd-touch .dd-card .dd-rsz{display:none}
-  html.dd-touch .dd-titlerow{height:36px;padding:0 10px;gap:6px}
   html.dd-touch .dd-dtitle{font-size:14px}
   /* Fixed, clean, readable mobile bottom bar */
   html.dd-touch .dd-bottom{position:fixed!important;left:0;right:0;bottom:0;z-index:40;padding:8px 10px max(12px,env(safe-area-inset-bottom));gap:8px;border-top:1px solid var(--dd-border);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}

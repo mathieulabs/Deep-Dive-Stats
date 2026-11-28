@@ -1,6 +1,9 @@
-// Small dialogs inside a page, over it: a name, a number.
+// Small dialogs inside a page, over it, in its look (no Qt window): a name, a number, two dates, a list of check
+// boxes, a yes / no question.
 //   DD.ask({title, label, value, ok}) -> Promise: the text typed (trimmed, not empty), or null when cancelled.
 //   DD.askInt({title, label, value, min, max}) -> Promise: the number, or null when cancelled.
+//   DD.askDates, DD.pickList, DD.confirm: below. DD.openDialog(kind, o): one of them by name; Python asks one with
+//   bridge.ask (the page's "ask" event) or, on the main screen, pinned.ask_page.
 // Their look comes from the page's theme (the --dd-* colours DD.setTheme sets); the texts go through DD.t.
 (function(){
   'use strict';
@@ -20,7 +23,19 @@
     ':root:root .ddq-box .ddq-btn.ok,:root:root .ddq-box .ddq-btn.ok:hover,:root:root .ddq-box .ddq-btn.ok:focus,:root:root .ddq-box .ddq-btn.ok:active{border-color:var(--dd-accent);background:var(--dd-accent);font-weight:500}',
     ':root:root .ddq-box .ddq-btn.ok:hover{filter:brightness(1.08)}',
     ':root:root .ddq-box .ddq-btn:disabled{opacity:.5;cursor:default;filter:none}',
+    // a touch screen (a phone, a tablet): fields and buttons a finger hits, a 16 px text (a phone zooms the page
+    // into a smaller field when it gets the focus); a narrow screen: the box almost as wide as it
+    'html.dd-touch .ddq-box{font-size:15px}',
+    'html.dd-touch .ddq-input{height:40px;font-size:16px}',
+    'html.dd-touch:root:root .ddq-box .ddq-btn,html.dd-touch:root:root .ddq-box .ddq-btn:hover,html.dd-touch:root:root .ddq-box .ddq-btn:focus,html.dd-touch:root:root .ddq-box .ddq-btn:active{height:40px;min-width:88px;font-size:15px}',
+    '@media (max-width:520px){.ddq-box{width:calc(100vw - 16px)}}',
   ].join('\n');
+  // the page's colours (--dd-*) when they are set on a block and not on the page (the main screen's widgets):
+  // DD.dialogVars() gives them
+  function themed(veil){
+    const v = DD.dialogVars ? DD.dialogVars() : null;
+    if (v) Object.keys(v).forEach(function(k){ veil.style.setProperty(k, v[k]); });
+  }
   function style(){
     if (document.getElementById('ddq-style')) return;
     const s = document.createElement('style');
@@ -40,6 +55,7 @@
     style();
     return new Promise(function(resolve){
       const veil = el('div', 'ddq-veil'), box = el('div', 'ddq-box');
+      themed(veil);
       box.setAttribute('role', 'dialog');
       box.setAttribute('data-nt', '');  // translated here (a value typed stays as it is)
       veil.appendChild(box);
@@ -73,7 +89,7 @@
       }
       function key(e){
         if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); close(null); }
-        else if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); const v = valid(); if (v !== undefined) close(v); }
+        else if (e.key === 'Enter' && !(e.target && e.target.tagName === 'BUTTON')){ e.preventDefault(); e.stopPropagation(); const v = valid(); if (v !== undefined) close(v); }
       }
       input.oninput = valid;
       cancel.onclick = function(){ close(null); };
@@ -172,7 +188,7 @@
       }
       function key(e){
         if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); close(null); }
-        else if (e.key === 'Enter' && !ok.disabled){ e.preventDefault(); e.stopPropagation(); close(result()); }
+        else if (e.key === 'Enter' && !ok.disabled && !(e.target && e.target.tagName === 'BUTTON')){ e.preventDefault(); e.stopPropagation(); close(result()); }
       }
       cancel.onclick = function(){ close(null); };
       ok.onclick = function(){ if (!ok.disabled) close(result()); };
@@ -181,6 +197,195 @@
       document.body.appendChild(veil);
       const first = list.querySelector('.ddq-input');
       if (first) first.focus();
+    });
+  };
+  // A list of check boxes (the decks a widget reads, the screens it shows on), as the settings' deck picker:
+  //   DD.pickList({title, intro, special: [{key, label}], items: [{key, label, depth, count, filtered, path}], on, all})
+  //   -> Promise: the keys checked (special ones first, in order), or null when cancelled. on: the keys checked at
+  //   first; all: everything checked at first. Texts come translated (data-nt): the deck names stay as they are.
+  const CSS_L = [
+    '.ddq-box.ddq-list{display:flex;flex-direction:column;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:16px 16px 0}',
+    '.ddq-list .ddq-label{margin-bottom:10px;font-size:12px}',
+    '.ddq-list .ddq-input{flex:none;margin-bottom:10px}',
+    '.ddq-tree{flex:1;min-height:80px;overflow:auto;border:1px solid color-mix(in srgb,var(--dd-text) 10%,transparent);border-radius:8px}',
+    '.ddq-li{display:flex;align-items:center;gap:9px;height:30px;padding-right:10px;cursor:pointer;user-select:none}',
+    '.ddq-li:hover{background:color-mix(in srgb,var(--dd-text) 5%,transparent)}',
+    '.ddq-li .ddq-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
+    '.ddq-li .ddq-count{flex:none;color:var(--dd-text-dim);font-size:12px;font-variant-numeric:tabular-nums}',
+    '.ddq-li.special .ddq-name{font-style:italic;opacity:.85}',
+    '.ddq-li.dyn .ddq-name{color:var(--dd-accent)}',
+    '.ddq-sep{height:1px;margin:2px 0;background:color-mix(in srgb,var(--dd-text) 10%,transparent)}',
+    '.ddq-ck{flex:none;-webkit-appearance:none;appearance:none;width:15px;height:15px;margin:0;border:1.5px solid color-mix(in srgb,var(--dd-text) 30%,transparent);border-radius:4px;background:transparent center/11px 11px no-repeat;cursor:pointer;transition:background-color .12s,border-color .12s}',
+    '.ddq-ck:checked{border-color:var(--dd-accent);background-color:var(--dd-accent);background-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 12 12\'%3E%3Cpath d=\'M2.8 6.3l2.2 2.2 4.2-4.6\' fill=\'none\' stroke=\'white\' stroke-width=\'1.8\' stroke-linecap=\'round\' stroke-linejoin=\'round\'/%3E%3C/svg%3E")}',
+    '.ddq-list .ddq-acts{align-items:center;margin-top:0;padding:12px 0 14px}',
+    '.ddq-acts .ddq-spacer{flex:1}',
+    '.ddq-dates{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px 12px}',
+    '.ddq-dates .ddq-label{margin:0}',
+    '.ddq-input[type=date]{color-scheme:light dark}',
+    'html.dd-touch .ddq-li{height:44px}',
+    'html.dd-touch .ddq-ck{width:20px;height:20px;background-size:14px 14px}',
+    'html.dd-touch .ddq-list .ddq-acts{gap:6px}',
+    '@media (max-width:520px){.ddq-box.ddq-list{width:calc(100vw - 16px);max-height:calc(100vh - 16px);padding:14px 12px 0}' +
+      ' .ddq-list .ddq-acts .ddq-btn{min-width:0;flex:none}}',
+  ].join('\n');
+  function styleL(){
+    style();
+    if (!document.getElementById('ddq-style-l')){ const s = el('style'); s.id = 'ddq-style-l'; s.textContent = CSS_L; document.head.appendChild(s); }
+  }
+  // the veil, the box and the keys of a dialog: close(v) resolves and takes it away
+  function shell(cls, resolve, onEnter){
+    const veil = el('div', 'ddq-veil'), box = el('div', 'ddq-box' + (cls ? ' ' + cls : ''));
+    themed(veil);
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('data-nt', '');
+    veil.appendChild(box);
+    function close(v){
+      document.removeEventListener('keydown', key, true);
+      veil.remove();
+      resolve(v);
+    }
+    function key(e){
+      if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); close(null); }
+      else if (e.key === 'Enter' && onEnter && !(e.target && e.target.tagName === 'BUTTON')){ e.preventDefault(); e.stopPropagation(); onEnter(); }
+    }
+    veil.addEventListener('mousedown', function(e){ if (e.target === veil) close(null); });
+    document.addEventListener('keydown', key, true);
+    return {veil: veil, box: box, close: close, show: function(){ document.body.appendChild(veil); }};
+  }
+  function buttons(box, okText){
+    const acts = el('div', 'ddq-acts');
+    const cancel = el('button', 'ddq-btn', T('Cancel'));
+    const ok = el('button', 'ddq-btn ok', T(okText || 'OK'));
+    ok.style.color = DD.onAccent();
+    acts.appendChild(cancel); acts.appendChild(ok);
+    box.appendChild(acts);
+    return {acts: acts, cancel: cancel, ok: ok};
+  }
+  DD.pickList = function(o){
+    o = o || {};
+    styleL();
+    return new Promise(function(resolve){
+      let sh = null;
+      const done = function(){ if (!b.ok.disabled) sh.close(result()); };
+      sh = shell('ddq-list', resolve, done);
+      const box = sh.box;
+      if (o.title) box.appendChild(el('h2', 'ddq-title', o.title));
+      if (o.intro) box.appendChild(el('div', 'ddq-label', o.intro));
+      const search = el('input', 'ddq-input');
+      search.type = 'search';
+      search.placeholder = o.filter || T('Filter decks...');
+      box.appendChild(search);
+      const list = el('div', 'ddq-tree');
+      box.appendChild(list);
+      const rows = [], special = o.special || [], items = o.items || [];
+      const on = new Set(o.all ? special.map(function(x){ return String(x.key); }).concat(items.map(function(x){ return String(x.key); }))
+                               : (o.on || []).map(String));
+      function row(it, cls){
+        const r = el('label', 'ddq-li' + (cls ? ' ' + cls : ''));
+        r.style.paddingLeft = (10 + (it.depth || 0) * 18) + 'px';
+        const ck = el('input', 'ddq-ck');
+        ck.type = 'checkbox';
+        const key = String(it.key);
+        ck.onchange = function(){ if (ck.checked) on.add(key); else on.delete(key); show(); };
+        r.appendChild(ck);
+        r.appendChild(el('span', 'ddq-name', it.label));
+        if (it.count != null) r.appendChild(el('span', 'ddq-count', Number(it.count).toLocaleString()));
+        if (it.path) r.title = it.path;
+        list.appendChild(r);
+        rows.push({key: key, el: r, ck: ck, find: String(it.path || it.label).toLowerCase(), special: cls === 'special'});
+      }
+      special.forEach(function(it){ row(it, 'special'); });
+      const sep = special.length && items.length ? list.appendChild(el('div', 'ddq-sep')) : null;
+      items.forEach(function(it){ row(it, it.filtered ? 'dyn' : ''); });
+      const b = buttons(box, o.ok || 'Save');
+      const bulk = el('button', 'ddq-btn', '');
+      b.acts.insertBefore(el('span', 'ddq-spacer'), b.cancel);
+      b.acts.insertBefore(bulk, b.acts.firstChild);
+      bulk.onclick = function(){
+        const every = rows.every(function(r){ return on.has(r.key); });
+        rows.forEach(function(r){ if (every) on.delete(r.key); else on.add(r.key); });
+        show();
+      };
+      function show(){
+        rows.forEach(function(r){ r.ck.checked = on.has(r.key); });
+        bulk.textContent = rows.every(function(r){ return on.has(r.key); }) ? T('Deselect all') : T('Select all');
+        b.ok.disabled = !rows.some(function(r){ return on.has(r.key); });
+      }
+      function result(){ return rows.filter(function(r){ return on.has(r.key); }).map(function(r){ return r.key; }); }
+      search.oninput = function(){
+        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        rows.forEach(function(r){ r.el.style.display = words.every(function(w){ return r.find.indexOf(w) >= 0; }) ? '' : 'none'; });
+        if (sep) sep.style.display = words.length ? 'none' : '';
+      };
+      b.cancel.onclick = function(){ sh.close(null); };
+      b.ok.onclick = done;
+      show();
+      sh.show();
+      box.style.height = box.offsetHeight + 'px';  // a filter leaves fewer rows: the box keeps its size (no jump)
+      // (on a touch screen the filter is not focused: its keyboard would cover the list at once)
+      if (!(DD.isTouch && DD.isTouch())) search.focus();
+    });
+  };
+  // Two dates (a range): DD.askDates({title, label, start, end, startLabel, endLabel}) -> Promise: {start, end}
+  // (YYYY-MM-DD, start <= end), or null when cancelled
+  DD.askDates = function(o){
+    o = o || {};
+    styleL();
+    return new Promise(function(resolve){
+      let sh = null;
+      const done = function(){ const v = valid(); if (v) sh.close(v); };
+      sh = shell('', resolve, done);
+      const box = sh.box;
+      if (o.title) box.appendChild(el('h2', 'ddq-title', o.title));
+      if (o.label) box.appendChild(el('div', 'ddq-label', o.label));
+      const grid = el('div', 'ddq-dates');
+      const a = el('input', 'ddq-input'), z = el('input', 'ddq-input');
+      a.type = z.type = 'date'; a.value = o.start || ''; z.value = o.end || '';
+      // the calendar button and popup in the page's light or dark
+      const dark = DD.theme && DD.theme.is_dark != null ? !!DD.theme.is_dark : null;
+      if (dark != null) a.style.colorScheme = z.style.colorScheme = dark ? 'dark' : 'light';
+      grid.appendChild(el('span', 'ddq-label', o.startLabel || T('Start Date:'))); grid.appendChild(a);
+      grid.appendChild(el('span', 'ddq-label', o.endLabel || T('End Date:'))); grid.appendChild(z);
+      box.appendChild(grid);
+      const b = buttons(box, o.ok);
+      function valid(){
+        const ok = /^\d{4}-\d{2}-\d{2}$/.test(a.value) && /^\d{4}-\d{2}-\d{2}$/.test(z.value) && a.value <= z.value;
+        b.ok.disabled = !ok;
+        z.classList.toggle('bad', !!(a.value && z.value && a.value > z.value));
+        return ok ? {start: a.value, end: z.value} : null;
+      }
+      a.oninput = z.oninput = valid;
+      b.cancel.onclick = function(){ sh.close(null); };
+      b.ok.onclick = done;
+      valid();
+      sh.show();
+      a.focus();
+    });
+  };
+  DD.openDialog = function(kind, o){
+    const f = {list: DD.pickList, int: DD.askInt, text: DD.ask, dates: DD.askDates, confirm: DD.confirm}[kind];
+    return f ? f(o || {}) : Promise.resolve(null);
+  };
+  if (DD.on && DD.call) DD.on('ask', function(p){
+    p = p || {};
+    const send = function(v){ DD.call('dialog_answer', {token: p.token, value: v == null ? null : v}).catch(function(){}); };
+    DD.openDialog(p.kind, p.payload).then(send, function(){ send(null); });
+  });
+  // A yes / no question: DD.confirm({title, text, ok}) -> Promise: true, or false when cancelled
+  DD.confirm = function(o){
+    o = o || {};
+    styleL();
+    return new Promise(function(resolve){
+      let sh = null;
+      sh = shell('', function(v){ resolve(v === true); }, function(){ sh.close(true); });
+      const box = sh.box;
+      if (o.title) box.appendChild(el('h2', 'ddq-title', o.title));
+      if (o.text) box.appendChild(el('div', 'ddq-label', o.text));
+      const b = buttons(box, o.ok);
+      b.cancel.onclick = function(){ sh.close(false); };
+      b.ok.onclick = function(){ sh.close(true); };
+      sh.show();
+      b.ok.focus();
     });
   };
 })();

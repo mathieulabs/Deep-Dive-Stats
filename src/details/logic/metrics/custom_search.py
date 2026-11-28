@@ -25,6 +25,16 @@ _CACHE = {}
 _LOCK = threading.Lock()
 
 
+def _clear_cache():
+    with _LOCK:
+        _CACHE.clear()
+
+
+from .revlog_stamp import register_cache as _register_cache  # noqa: E402
+
+_register_cache(_clear_cache)
+
+
 def searches(raw):
     out = []
     for s in raw if isinstance(raw, (list, tuple)) else DEFAULT:
@@ -82,7 +92,11 @@ def matching(addon_config, deck_id, is_deleted, queries):
                 continue
             sets.append({int(c) for c in found if int(c) in cards})
         return sets, cards
-    return _kept(("match", limit, tuple(queries), _col_mod()), make)
+    try:
+        notes_mod = tuple(mw.col.db.first("SELECT count(), max(mod), total(mod) FROM notes") or (0, 0, 0))
+    except Exception:
+        notes_mod = (0, 0, 0)
+    return _kept(("match", limit, tuple(queries), _col_mod(), notes_mod), make)
 
 
 def pie_values(addon_config, deck_id, is_deleted, queries, measure="cards"):
@@ -116,18 +130,18 @@ def bar_counts(sets, days, row_of):
     rng = range_from_days(days)
     if not rng:
         return [[[0, 0] for _s in sets] for _d in days]
-    slot = 60000 if any(len(str(d.get("date", "") or "")) > 10 for d in days or []) else 900000
-    # kept until the history changes (review_buckets._memo), by the cards of each search and the rows
-    key = ("custom_bar", tuple(None if s is None else hash(frozenset(s)) for s in sets), int(rng[0]), int(rng[1]), slot,
-           tuple(str(d.get("date") or d.get("pretty_date") or "") for d in days))
-    out = _memo(key, lambda: _bar_counts(sets, days, row_of, rng, slot))
-    return [[list(c) for c in r] for r in out]  # (a copy: the kept rows are never changed)
-
-
-def _bar_counts(sets, days, row_of, rng, slot):
     from ....utils import excluded_days_clause
 
     excl = excluded_days_clause()
+    slot = 60000 if any(len(str(d.get("date", "") or "")) > 10 for d in days or []) else 900000
+    # kept until the history changes (review_buckets._memo), by the cards of each search and the rows
+    key = ("custom_bar", tuple(None if s is None else (len(s), hash(frozenset(s))) for s in sets), int(rng[0]), int(rng[1]), slot,
+           excl, tuple(str(d.get("date") or d.get("pretty_date") or "") for d in days))
+    out = _memo(key, lambda: _bar_counts(sets, days, row_of, rng, slot, excl))
+    return [[list(c) for c in r] for r in out]  # (a copy: the kept rows are never changed)
+
+
+def _bar_counts(sets, days, row_of, rng, slot, excl=""):
     join = "LEFT JOIN cards ON revlog.cid = cards.id" if "cards." in (excl or "") else ""
     rows = [[[0, 0] for _s in sets] for _d in days]
     rows_of = {}

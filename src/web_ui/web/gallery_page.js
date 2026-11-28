@@ -122,7 +122,7 @@
         call(v === 'rename' ? 'gal_rename' : 'gal_delete', {id: x.t.id});
       });
     });
-    const x = {el: d, pic: pic, mark: mark, minus: minus, vsw: vsw, view: PIE_DUAL[t.type] || null, chartIt: null, t: t, live: null, inst: null, state: 'none'};
+    const x = {el: d, pic: pic, mark: mark, minus: minus, vsw: vsw, view: t.view || PIE_DUAL[t.type] || null, chartIt: null, t: t, live: null, inst: null, state: 'none'};
     syncVsw(x);
     tiles[t.id] = x;
     hoverTip(d, function(){ return x.t.tip; });
@@ -197,7 +197,10 @@
         if (r && r[id]){ x.state = 'shown'; if (kind === 'chart') mountChart(x, r[id]); else mountStat(x, r[id]); }
         else { x.state = 'failed'; x.el.classList.add('dg-failed'); }  // (logged in Python): the shimmer stands still
       });
-    }).catch(function(e){ DD.log('gallery previews: ' + e); }).then(function(){
+    }).catch(function(e){
+      ids.forEach(function(id){ const x = tiles[id]; if (x && x.state === 'asked') x.state = 'none'; });
+      DD.log('gallery previews: ' + e);
+    }).then(function(){
       busy[kind] = false;
       pump(kind);
     });

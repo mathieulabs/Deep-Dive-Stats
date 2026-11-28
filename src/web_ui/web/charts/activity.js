@@ -6,7 +6,6 @@
   const SETTINGS = {bin_scale: 100};
   const TYPE_KEYS = ['mature', 'young', 'relearn', 'learn', 'cram'];
   const TYPE_LABELS = { mature: 'Mature', young: 'Young', relearn: 'Relearn', learn: 'Learn', cram: 'Filtered' };
-  const ROW_FIELDS = ['total'].concat(TYPE_KEYS);
 
   // An animation's clock: the time it has played, a frame counting 34 ms at most. A zoom starts with the page busy
   // (every linked chart starting its own, their stats read again: 50-90 ms tasks), and on the wall clock the first
@@ -99,28 +98,51 @@
 
 
 
-  // Monotone cubic (Fritsch-Butland).
-  function smoothPath(ctx, pts){
-    const n = pts.length;
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    if (n < 3){ for (let i = 1; i < n; i++) ctx.lineTo(pts[i][0], pts[i][1]); return; }
+  // Monotone cubic (Fritsch-Butland) tangents; linearPair=true gives secant slopes for 2-point inputs.
+  function monotoneSlopes(pts, linearPair){
+    const n = pts.length, ms = new Array(n).fill(0);
+    if (n < 2) return ms;
     const last = n - 1, hs = [], ds = [];
     for (let i = 0; i < last; i++){
       const hh = pts[i + 1][0] - pts[i][0];
-      if (hh <= 0){ for (let j = 1; j < n; j++) ctx.lineTo(pts[j][0], pts[j][1]); return; }
+      if (hh <= 0) return new Array(n).fill(0);
       hs.push(hh); ds.push((pts[i + 1][1] - pts[i][1]) / hh);
     }
-    const ms = new Array(n).fill(0);
+    if (n === 2){ if (linearPair) ms[0] = ms[1] = ds[0]; return ms; }
     ms[0] = ds[0]; ms[last] = ds[last - 1];
     for (let i = 1; i < last; i++){
       const d0 = ds[i - 1], d1 = ds[i];
       if (d0 * d1 > 0){ const h0 = hs[i - 1], h1 = hs[i]; ms[i] = 3 * (h0 + h1) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1); }
     }
-    [[0, 0], [last, last - 1]].forEach(function(ij){ if (ds[ij[1]] === 0 || ms[ij[0]] * ds[ij[1]] < 0) ms[ij[0]] = 0; });
+    if (ds[0] === 0 || ms[0] * ds[0] < 0) ms[0] = 0;
+    if (ds[last - 1] === 0 || ms[last] * ds[last - 1] < 0) ms[last] = 0;
+    return ms;
+  }
+  function smoothPath(ctx, pts){
+    const n = pts.length;
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    if (n < 3){ for (let i = 1; i < n; i++) ctx.lineTo(pts[i][0], pts[i][1]); return; }
+    const last = n - 1;
     for (let i = 0; i < last; i++){
-      const h3 = hs[i] / 3;
+      if (pts[i + 1][0] - pts[i][0] <= 0){ for (let j = 1; j < n; j++) ctx.lineTo(pts[j][0], pts[j][1]); return; }
+    }
+    const ms = monotoneSlopes(pts, false);
+    for (let i = 0; i < last; i++){
+      const h3 = (pts[i + 1][0] - pts[i][0]) / 3;
       ctx.bezierCurveTo(pts[i][0] + h3, pts[i][1] + ms[i] * h3, pts[i + 1][0] - h3, pts[i + 1][1] - ms[i + 1] * h3, pts[i + 1][0], pts[i + 1][1]);
     }
+  }
+  function binSizeLadder(n, scale){
+    let base;
+    if (n <= 31) base = 1; else if (n <= 90) base = 2; else if (n <= 185) base = 3; else if (n <= 366) base = 7;
+    else if (n <= 730) base = 14; else if (n <= 1850) base = 30; else if (n <= 3650) base = 60; else base = 90;
+    const ladder = [1, 2, 3, 7, 14, 30, 60, 90];
+    scale = scale || 100;
+    const step = scale <= 60 ? -2 : (scale < 90 ? -1 : (scale <= 110 ? 0 : (scale <= 170 ? 1 : 2)));
+    if (!step) return base;
+    let pos = ladder.indexOf(base);
+    if (pos < 0) pos = 0;
+    return ladder[Math.max(0, Math.min(ladder.length - 1, pos + step))];
   }
   function smoothK(x){ x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
   // lighter() / darker(): scales the HSV value.
@@ -391,7 +413,7 @@
 
     _resize(){
       if (DD.dev && (this._cam || this._transition)) DD.trace('ANIMTRACE ' + (this._traceName || 'activity') + ' resized during ' + (this._cam ? 'camera' : 'transition') + ' at ' + Math.round(performance.now()));
-      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h, dpr = f.dpr;
+      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       this.w = w; this.h = h;
     }
 
@@ -475,14 +497,14 @@
       }
       this.keys.forEach((k) => { row[k] = byType[k]; });
       if (this.options.expected_marks && !hid.length && (!unit || unit === 'cards')){
-        let exp = 0, any = false;
+        let exp = 0, actExp = 0;
         chunk.forEach((d) => {
           const n = d.reviews || 0;
           if (!(n > 0) || d._pred == null) return;
-          any = true;
-          exp += pct ? (n - d._pred) * 100 / n / chunk.length : n - d._pred;
+          actExp++;
+          exp += pct ? (n - d._pred) * 100 / n : n - d._pred;
         });
-        if (any) row._exp = Math.max(0, exp);
+        if (actExp > 0) row._exp = Math.max(0, pct ? exp / actExp : exp);
       }
       return row;
     }
@@ -492,13 +514,9 @@
       this._subDay = visible.length > 0 && String(visible[0].date || '').length > 10;
       const offset = this._visibleOffset();
       const bs = binSize(visible.length, this.options.adaptive_binning);
-      const mode = this.options.metric_mode;
 
       const bins = [];
       const absRanges = [];
-      const pct = !!(this.options.show_percent && this.options.show_breakdown);
-      const hid = this.options.hidden_review_types || [];
-      const KEYS = hid.length ? this.keys.filter((k) => hid.indexOf(k) < 0) : this.keys;
       for (let i = 0; i < visible.length; i += bs){
         const chunk = visible.slice(i, i + bs);
         if (!chunk.length) continue;
@@ -927,10 +945,6 @@
       const sp = Z.split(c, ka, kb, c.a, c.b, t, e, v1 - v0, plotW);
       const mx = Z.lerpLog(c.ma, c.mb, e);
       c.curMx = mx; this._axY = {max: mx, mode: this.options.metric_mode};
-      const showBreakdown = this.options.show_breakdown;
-      const opacityFrac = Math.max(0, Math.min(100, this.options.chart_opacity_pct != null ? this.options.chart_opacity_pct : 71)) / 100;
-      const hid = this.options.hidden_review_types || [];
-      const KEYS = hid.length ? this.keys.filter((k) => hid.indexOf(k) < 0) : this.keys;
       // the bins on the grid of the first day, as the zoom windows are (see _zoomTo)
       const anchorOf = (k) => (this.options.adaptive_binning !== false) ? 0 : (k === kb ? c.b[0] : (k === ka ? (c.aAnchor != null ? c.aAnchor : c.a[0]) : 0));
       const endOf = (k) => k === kb ? c.eb : (k === ka ? c.ea : null);
@@ -1536,7 +1550,9 @@
 
       canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); });
 
-      let touchLock = 0, tx0 = 0, ty0 = 0, tPid = null, tScrub = false;
+      let touchLock = 0, tx0 = 0, ty0 = 0, tPid = null, tScrub = false, outsideFn = null;
+      const dropOutside = () => { if (outsideFn){ window.removeEventListener('pointerdown', outsideFn, true); outsideFn = null; } };
+      chart._dropTouchOutside = dropOutside;
       canvas.addEventListener('pointerdown', (e) => {
         if (e.pointerType !== 'touch') return;
         touchLock = Date.now() + 800;
@@ -1545,14 +1561,17 @@
         const x = e.clientX - rect.left, y = e.clientY - rect.top;
         chart._mouseX = x; chart._mouseY = Math.max(4, y - 34);
         chart._updateHover(x, y);
-        const outside = (ev) => {
+        dropOutside();
+        const fn = (ev) => {
           if (!canvas.contains(ev.target)){
             chart._hoverIndex = null; chart._hoverAvg = false; chart._mouseX = null; chart._mouseY = null;
             chart._hideTooltipDom();
-            window.removeEventListener('pointerdown', outside, true);
+            dropOutside();
+            if (chart._onWake) chart._onWake();
           }
         };
-        setTimeout(() => window.addEventListener('pointerdown', outside, true), 0);
+        outsideFn = fn;
+        setTimeout(() => { if (outsideFn === fn) window.addEventListener('pointerdown', fn, true); }, 0);
       }, {passive: true});
       canvas.addEventListener('pointermove', (e) => {
         if (e.pointerType !== 'touch' || e.pointerId !== tPid) return;
@@ -1573,38 +1592,52 @@
 
       canvas.addEventListener('mousedown', (e) => {
         if (Date.now() < touchLock) return;
-        if (e.button !== 0) return; // left button only - don't start a
+        if (e.button !== 0 || chart._zoomDisabled) return; // left button only
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         if (x < chart._padL || x > chart.w - chart._padR) return;
         chart._dragging = true;
+        chart._dragSynth = !e.isTrusted;
         chart._dragStartX = x;
         chart._dragCurrentX = x;
       });
       canvas.addEventListener('mousemove', (e) => {
         if (Date.now() < touchLock) return;
+        if (chart._dragging) return;
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
         chart._mouseX = x; chart._mouseY = y;
-        if (chart._dragging){
-          chart._dragCurrentX = Math.max(chart._padL, Math.min(chart.w - chart._padR, x));
-          chart._hoverIndex = null;
-          chart._hoverAvg = false;
-          chart._hideTooltipDom();
-          return;
-        }
         chart._updateHover(x, y);
       });
+      const onDragMove = (e) => {
+        if (!chart._dragging) return;
+        if (chart._dragSynth && e.isTrusted) return;
+        if (!(e.buttons & 1)){ onDragCancel(); return; }
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        chart._dragCurrentX = Math.max(chart._padL, Math.min(chart.w - chart._padR, x));
+        chart._hoverIndex = null;
+        chart._hoverAvg = false;
+        chart._hideTooltipDom();
+      };
+      const onDragCancel = () => {
+        if (!chart._dragging) return;
+        chart._dragging = false;
+        chart._dragSynth = false;
+        chart._dragStartX = null; chart._dragCurrentX = null;
+      };
       canvas.addEventListener('mouseleave', () => {
         chart._hoverIndex = null;
         chart._hoverAvg = false;
         chart._mouseX = null; chart._mouseY = null;
         chart._hideTooltipDom();
       });
-      const onDragUp = () => {
+      const onDragUp = (e) => {
         if (!chart._dragging) return;
+        if (chart._dragSynth && e && e.isTrusted) return;
         chart._dragging = false;
+        chart._dragSynth = false;
         const x0 = chart._dragStartX, x1 = chart._dragCurrentX;
         chart._dragStartX = null; chart._dragCurrentX = null;
         if (x0 === null || x1 === null || Math.abs(x1 - x0) < 6) return;
@@ -1612,8 +1645,15 @@
         const i1 = chart._xToBinIndex(Math.max(x0, x1));
         chart.zoomToBinRange(i0, i1);
       };
+      window.addEventListener('mousemove', onDragMove);
       window.addEventListener('mouseup', onDragUp);
-      chart._unbindInteractions = () => { window.removeEventListener('mouseup', onDragUp); };
+      window.addEventListener('blur', onDragCancel);
+      chart._unbindInteractions = () => {
+        window.removeEventListener('mousemove', onDragMove);
+        window.removeEventListener('mouseup', onDragUp);
+        window.removeEventListener('blur', onDragCancel);
+        dropOutside();
+      };
 
       canvas.addEventListener('wheel', (e) => {
         if (e.shiftKey && chart.zoomRange){ e.preventDefault(); e.stopPropagation(); chart.panZoom(e.deltaY < 0 ? 1 : -1); return; }
@@ -1847,14 +1887,20 @@
       }
 
       // what is on screen, for a transition that starts before this one ends (bars sunk / grown by the presence)
-      if (tr && !gmode && this.options.relative_height_transition && this._relScale && !signed){
-        // kept in real units, so a transition starting now does not start from the 0..1 scale
-        const sc = this._relScale;
-        this._lastRenderedBins = bins.map((r) => { const o = Object.assign({}, r); ['total', '_exp'].concat(this.keys || []).forEach((k) => { if (r[k] !== undefined) o[k] = r[k] * sc; }); return o; });
-      } else
-      this._lastRenderedBins = (tr && gmode && growT < 1) ? bins.map((r) => { const o = Object.assign({}, r); ['total'].concat(this.keys).forEach((k) => { o[k] = (r[k] || 0) * growT; }); if (r._exp != null) o._exp = r._exp * growT; return o; }) : bins;
-
-      this._lastRenderedSlots = slots ? slots.map((q) => [q[0], q[1]]) : null;
+      // the transition over (raw at 1): the final bins, without the transition's padding, so a change that starts
+      // before the next frame at rest does not start from bars that are no longer there
+      if (!this._transition){
+        this._lastRenderedBins = this._bins;
+        this._lastRenderedSlots = null;
+      } else {
+        if (tr && !gmode && this.options.relative_height_transition && this._relScale && !signed){
+          // kept in real units, so a transition starting now does not start from the 0..1 scale
+          const sc = this._relScale;
+          this._lastRenderedBins = bins.map((r) => { const o = Object.assign({}, r); ['total', '_exp'].concat(this.keys || []).forEach((k) => { if (r[k] !== undefined) o[k] = r[k] * sc; }); return o; });
+        } else
+        this._lastRenderedBins = (tr && gmode && growT < 1) ? bins.map((r) => { const o = Object.assign({}, r); ['total'].concat(this.keys).forEach((k) => { o[k] = (r[k] || 0) * growT; }); if (r._exp != null) o._exp = r._exp * growT; return o; }) : bins;
+        this._lastRenderedSlots = slots ? slots.map((q) => [q[0], q[1]]) : null;
+      }
       const n = bins.length;
       const totals = bins.map((b) => b.total);
 
@@ -1922,11 +1968,10 @@
           lo = a[0] + (b[0] - a[0]) * curveT; hi = a[1] + (b[1] - a[1]) * curveT;
         } else [lo, hi] = rangeOf(bins, true);
         varStep = stepOf(hi - lo);
-        const pm = hi, nm = -lo, top = hi, bot = -lo;
+        const top = hi, bot = -lo;
         maxVal = barScaleMax = top + bot; varNeg = bot; zeroY = padT + plotH * top / (top + bot);
       }
 
-      const xAt = (i) => (slots && slots[i]) ? slots[i][0] : (padL + (n > 1 ? i * (plotW / (n - 1)) : plotW / 2));
 
       ctx.strokeStyle = this.options.show_grid === false ? 'rgba(0,0,0,0)' : (this.colors.grid || 'rgba(128,128,128,0.12)');
       ctx.lineWidth = 1;
@@ -1970,20 +2015,22 @@
         // own fades, DD.slideAxis) instead of coming / going at once from one wheel step to the next; during a change
         // the chart knows (morph) they go with it, and the axis' state starts afresh after it
         const tag = this._traceName || 'activity', redraw = () => { if (!this._transition && !this._cam) this.draw(performance.now()); };
-        const ticksOf = (st, from, to, cur, t, tg) => {
-          if (from != null || layers.length > 1){ this[st] = {}; return DD.slideTicks(from != null ? from : cur, to != null ? to : cur, cur, from != null ? t : 1, steps, plotH, {tag: tg}); }
-          return DD.slideAxis(this[st] || (this[st] = {}), 0, cur, {px: plotH, redraw: redraw, tag: tg});
+        // a count axis (reviews, cards) has whole values only: one review is not cut in fifths
+        const ticksOf = (st, from, to, cur, t, tg, whole) => {
+          if (from != null || layers.length > 1){ this[st] = {}; return DD.slideTicks(from != null ? from : cur, to != null ? to : cur, cur, from != null ? t : 1, steps, plotH, {tag: tg, whole: whole}); }
+          return DD.slideAxis(this[st] || (this[st] = {}), 0, cur, {px: plotH, redraw: redraw, tag: tg, whole: whole});
         };
         for (const L of layers){
           if (L[3] <= 0.004) continue;
-          ticksOf('_yaxL', lf, lt, L[1], curve0, tag).forEach((k) => {
+          const whole = L[0] !== 'time' && L[0] !== 'seconds' && L[0] !== 'percent';
+          ticksOf('_yaxL', lf, lt, L[1], curve0, tag, whole).forEach((k) => {
             const y = padT + plotH * (1 - k.f);
             ctx.globalAlpha = k.a * L[3];
             ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
             ctx.fillText(formatAxis(k.v, L[0]), padL - 8, y);
           });
           if (showCumulative){
-            ticksOf('_yaxR', rf, rt, L[2], curve0, tag + ' right').forEach((k) => {
+            ticksOf('_yaxR', rf, rt, L[2], curve0, tag + ' right', whole).forEach((k) => {
               ctx.globalAlpha = 0.8 * k.a * L[3]; ctx.fillText(formatAxis(k.v, L[0]), w - 4, padT + plotH * (1 - k.f));
             });
           }
@@ -2144,7 +2191,7 @@
         }
         const lineX = (i) => (lineXs && i < lineXs.length) ? lineXs[i] : (padL + (nC > 1 ? i * plotW / (nC - 1) : plotW / 2));
         const cpts = cumValues.map((v, i) => [lineX(i), ptY(v)]);
-        this._lastLineXs = (tr && !gmode) ? cpts.map((q) => q[0]) : null;
+        this._lastLineXs = (this._transition && !gmode) ? cpts.map((q) => q[0]) : null;
         if (this._tr){ const ev = edgeYs(cpts, padL, padL + plotW); this._tr.cs = [padL, ev[0]]; this._tr.ce = [padL + plotW, ev[1]]; this._tr.cn = cpts.length; this._tr.tail = cpts.slice(-3); this._tr.pr = padL + plotW;
           this._tr.mid = 'plot 1/4,1/2,3/4 y ' + [0.25, 0.5, 0.75].map((f) => Math.round(edgeYs(cpts, padL + plotW * f, padL + plotW * f)[0])); }  // ANIMTRACE
         const lineK = (this.options.line_opacity_pct != null ? this.options.line_opacity_pct : 80) / 100;
@@ -2250,19 +2297,37 @@
         this._drawnV = [v0, v1];
         const A0 = tr0 && tr0.ax0 && tr0.ax0.t1 > tr0.ax0.t0 && raw0 < 1 ? tr0.ax0 : null, b0 = A0 && !A0.idxAxis ? this._T(v0) : null;
         if (A0 && !A0.idxAxis && b0 != null){
-          // a change of period (or deck): the time window goes from the old view's to the new one with the bars, the
-          // dates on it; the old ones leave, the new ones come, those in both stay
+          // a change of period (or deck) between dates and hours (Month <-> Today): the two time scales differ 10 to
+          // 365 times, and a slide from one window to the other showed the hours only in its last 2 frames: the axes
+          // fade from one to the other in place. On the same scale, the time window slides with the bars.
           const sm = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
           const e = Math.max(0, Math.min(1, curve0 != null ? curve0 : raw0)), b1 = this._T(v1);
-          const w0 = A0.t0 + (b0 - A0.t0) * e, w1 = A0.t1 + (b1 - A0.t1) * e;
-          const mb = this._sub() ? DD.timeMarks(w0, w1, plotW) : this._dayTicks(v0, v1, this._dayStep(v0, v1, plotW)).map((i) => ({t: this._T(i + 0.5), label: this.daily[i].date}));
-          const ma = A0.sub ? DD.timeMarks(w0, w1, plotW) : (A0.marks || []);
-          const key = (m) => m.label + '@' + Math.round(m.t / 60000), inB = new Set(mb.map(key)), inA = new Set(ma.map(key)), marks = [];
-          ma.forEach((m) => { const kept = inB.has(key(m)); marks.push({t: m.t, label: m.label, a: (m.a != null ? m.a : 1) * (kept ? 1 : 1 - sm(e / 0.67)), p: kept ? 2 : 1 - e}); });
-          mb.forEach((m) => { if (!inA.has(key(m))) marks.push({t: m.t, label: m.label, a: (m.a != null ? m.a : 1) * sm((e - 0.33) / 0.67), p: e}); });
-          ctx.save(); ctx.font = AXIS_FONT; ctx.fillStyle = this._axisInk();
-          DD.placeMarks(ctx, marks, (t) => padL + (t - w0) / Math.max(1, w1 - w0) * plotW, padL, padL + plotW, h - padB + 10);
-          ctx.restore();
+          const subNow = this._sub();
+          if (!!A0.sub !== subNow){
+            const fa = 1 - sm(raw0 / 0.35), fb = sm((raw0 - 0.35) / 0.50);
+            const marks = [];
+            if (fa > 0.003){
+              const ma = A0.sub ? DD.timeMarks(A0.t0, A0.t1, plotW) : (A0.marks || []);
+              ma.forEach((m) => { marks.push({x: padL + (m.t - A0.t0) / Math.max(1, A0.t1 - A0.t0) * plotW, label: m.label, a: (m.a != null ? m.a : 1) * fa, p: m.p != null ? m.p : 1}); });
+            }
+            if (fb > 0.003){
+              const mb = subNow ? DD.timeMarks(b0, b1, plotW) : this._dayTicks(v0, v1, this._dayStep(v0, v1, plotW)).map((i) => ({t: this._T(i + 0.5), label: this.daily[i].date}));
+              mb.forEach((m) => { marks.push({x: padL + (m.t - b0) / Math.max(1, b1 - b0) * plotW, label: m.label, a: (m.a != null ? m.a : 1) * fb, p: m.p != null ? m.p : 1}); });
+            }
+            ctx.save(); ctx.font = AXIS_FONT; ctx.fillStyle = this._axisInk();
+            DD.placeMarks(ctx, marks, null, padL, padL + plotW, h - padB + 10);
+            ctx.restore();
+          } else {
+            const w0 = A0.t0 + (b0 - A0.t0) * e, w1 = A0.t1 + (b1 - A0.t1) * e;
+            const mb = subNow ? DD.timeMarks(w0, w1, plotW) : this._dayTicks(v0, v1, this._dayStep(v0, v1, plotW)).map((i) => ({t: this._T(i + 0.5), label: this.daily[i].date}));
+            const ma = A0.sub ? DD.timeMarks(w0, w1, plotW) : (A0.marks || []);
+            const key = (m) => m.label + '@' + Math.round(m.t / 60000), inB = new Set(mb.map(key)), inA = new Set(ma.map(key)), marks = [];
+            ma.forEach((m) => { const kept = inB.has(key(m)); marks.push({t: m.t, label: m.label, a: (m.a != null ? m.a : 1) * (kept ? 1 : 1 - sm(e / 0.67)), p: kept ? 2 : 1 - e}); });
+            mb.forEach((m) => { if (!inA.has(key(m))) marks.push({t: m.t, label: m.label, a: (m.a != null ? m.a : 1) * sm((e - 0.33) / 0.67), p: e}); });
+            ctx.save(); ctx.font = AXIS_FONT; ctx.fillStyle = this._axisInk();
+            DD.placeMarks(ctx, marks, (t) => padL + (t - w0) / Math.max(1, w1 - w0) * plotW, padL, padL + plotW, h - padB + 10);
+            ctx.restore();
+          }
         } else if (A0){
           // non-dated charts (FSRS Loss by Fatigue, Answer Time, Interval Ratings, Added, ...): identical labels glide
           // smoothly to their new X position, old-only labels fade out, new-only labels fade in
@@ -2334,15 +2399,16 @@
           const marks = this._dayTicks(v0, v1, this._dayStep(v0, v1, plotW)).map((i) => ({i: i, a: 1, p: 1}));
           this._drawDays(ctx, marks, (x) => padL + (x - v0) / (v1 - v0) * plotW, padL, padL + plotW, h - padB + 10);
         }
-      } else if (tr0 && tr0.ax0 && tr0.ax0.marks && tr0.ax0.marks.length && raw0 < 1){
+      } else if (tr0 && tr0.ax0 && (tr0.ax0.sub || (tr0.ax0.marks && tr0.ax0.marks.length)) && raw0 < 1){
         // transitioning to an empty deck: fade out the previous tick marks in place
         const sm = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
         const a = 1 - sm(raw0 / 0.35);
         if (a > 0.003){
           const A0 = tr0.ax0;
-          const marks = A0.marks.map((m) => ({
+          const srcMarks = A0.sub ? DD.timeMarks(A0.t0, A0.t1, plotW) : (A0.marks || []);
+          const marks = srcMarks.map((m) => ({
             x: padL + (A0.idxAxis ? m.f : (m.t - A0.t0) / Math.max(1, A0.t1 - A0.t0)) * plotW,
-            label: String(m.label), a: a, p: 1,
+            label: String(m.label), a: (m.a != null ? m.a : 1) * a, p: m.p != null ? m.p : 1,
           }));
           ctx.save(); ctx.font = AXIS_FONT; ctx.fillStyle = this._axisInk();
           DD.placeMarks(ctx, marks, null, padL, padL + plotW, h - padB + 10);
@@ -2434,8 +2500,8 @@
       if (this._dragging && this._dragStartX !== null && this._dragCurrentX !== null){
         const x0 = Math.min(this._dragStartX, this._dragCurrentX);
         const x1 = Math.max(this._dragStartX, this._dragCurrentX);
-        const acc = this.colors.accent || '#3b82f6';  // theme accent, alpha 20 / 200 (draw_selection_overlay)
-        ctx.fillStyle = rgba(acc, 20 / 255);
+        const acc = this.colors.accent || '#3b82f6';  // theme accent; the fill strong enough to be seen on a dark theme
+        ctx.fillStyle = rgba(acc, 40 / 255);
         ctx.fillRect(x0, padT, x1 - x0, plotH);
         ctx.strokeStyle = rgba(acc, 200 / 255);
         ctx.lineWidth = 1.5;
@@ -2497,8 +2563,8 @@
           return;
         }
         const hid = o.hidden_review_types || [];
-        const baseKeys = o.keys || ['learn', 'relearn', 'young', 'mature', 'filtered'];
-        const actKeys = hid.length ? baseKeys.filter(function(k){ return hid.indexOf(k) < 0; }) : null;
+        const baseKeys = o.keys || ['learn', 'relearn', 'young', 'mature', 'cram'];
+        const actKeys = hid.length ? baseKeys.filter(function(k){ return hid.indexOf(k) < 0 && !(k === 'cram' && hid.indexOf('filtered') >= 0); }) : null;
         const s = countDays(function(d){
           if (o.metric_mode === 'time') return actKeys ? actKeys.reduce(function(a, k){ return a + (d[k + '_time_ms'] || 0); }, 0) / 60000 : (d.time_ms || 0) / 60000;
           return actKeys ? actKeys.reduce(function(a, k){ return a + (d[k] || 0); }, 0) : (d.reviews || 0);
@@ -2532,7 +2598,7 @@
           Object.assign(curOpts, o);
           b.classList.toggle('on');
           inst.setOptions(o);
-          headStats(curRows, curOpts);
+          headStats(chart._visibleDaily(), curOpts);
           DD.call('set_setting', {section: 'activity', key: key === 'time' ? 'show_time_axis' : 'breakdown_enabled', value: key === 'time' ? curOpts.metric_mode === 'time' : !!curOpts.show_breakdown}).catch(function(){});
         });
         pillsEl.appendChild(b);
@@ -2563,13 +2629,14 @@
           if (state.revealStart === null) state.revealStart = now;
           chart.progress = Math.min(1, (now - state.revealStart) / DD.intro(500));
         }
-        const needs = chart.progress < 1 || !!chart._transition || !!chart._cam || !!chart._lvMix || chart._dragging || chart._hoverIndex != null || chart._hoverAvg;
+        const needs = chart.progress < 1 || !!chart._transition || !!chart._cam || !!chart._lvMix || chart._dragging;
         if (needs || state.last) chart.draw(now);
         state.last = needs;
         return needs;
       }
-      const wake = function(){ DD.frame.kick(); };
-      ['mousemove', 'mouseleave', 'mousedown', 'dblclick', 'wheel'].forEach(function(n){ plot.addEventListener(n, wake, true); });
+      const wake = function(){ state.last = true; DD.frame.kick(); };
+      chart._onWake = wake;
+      ['mousemove', 'mouseleave', 'mousedown', 'dblclick', 'wheel', 'pointerdown', 'pointermove'].forEach(function(n){ plot.addEventListener(n, wake, true); });
       window.addEventListener('mouseup', wake);
       const resizer = new ResizeObserver(function(){ DD.frame.resized(frame, function(){ chart._resize(); state.last = true; }); });
       DD.frame.observe(resizer, plot);
@@ -2668,7 +2735,8 @@
     },
   });
   // Shared with the other canvas charts (discrete.js ...).
-  DD.cu = {formatNum: formatNum, trimNum: trimNum, formatAxis: formatAxis, smoothPath: smoothPath, scaleV: scaleV,
+  DD.cu = {formatNum: formatNum, trimNum: trimNum, formatAxis: formatAxis, smoothPath: smoothPath,
+    monotoneSlopes: monotoneSlopes, binSizeLadder: binSizeLadder, scaleV: scaleV,
     hexToRgb: hexToRgb, rgba: rgba, hoverFill: hoverFill, smoothK: smoothK, easeOutQuart: easeOutQuart,
     easeInOutCubic: easeInOutCubic, smootherstep: smootherstep, interpolateBarSlots: interpolateBarSlots,
     AXIS_FONT: AXIS_FONT};

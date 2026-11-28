@@ -23,7 +23,7 @@ from .trace import dev_flag, page_log
 
 _WEB_DIR = "src/web_ui/web"
 _CSS = ["dd.css", "settings.css"]
-_JS = ["dd-core.js", "settings.js", "text_editor.js", "widget_settings.js"]
+_JS = ["dd-core.js", "settings.js", "text_editor.js", "dialogs.js", "widget_settings.js"]
 
 _state = {"installed": False}
 
@@ -84,10 +84,7 @@ class _Session:
         pass
 
 
-def _url(addon, name):
-    from urllib.parse import quote
-
-    return f"/_addons/{quote(addon)}/{_WEB_DIR}/{name}"
+from .web_host import asset_url as _url, web_i18n as _web_i18n
 
 
 def _schema_env(dlg):
@@ -98,13 +95,13 @@ def _schema_env(dlg):
     from ..details.ui.config.widgets.chart_section import has_total_curve
     from ..details.ui.config.widgets.label_defaults import get_default_label
     from ..details.ui.config.widgets.persistence_keys import WIDGET_BEHAVIOR_KEYS
-    from ..details.ui.config.widgets.web_glass import web_preview_on
     from ..details.ui.config.widgets.widget_colors import color_keys_for
     from ..details.widgets.chart_utils.tooltip_fields import CHART_TOOLTIP_FIELDS, HEATMAP_TOOLTIP_FIELDS
+    from . import pinned as _pinned
 
     wtype = dlg.type
     env = {
-        "web_glass": web_preview_on(dlg),
+        "web_glass": (not getattr(dlg, "is_grid", False)) and bool(_pinned.enabled()),
         "total_curve": has_total_curve(wtype),
         "tooltip_fields": list((HEATMAP_TOOLTIP_FIELDS if wtype == "heatmap" else CHART_TOOLTIP_FIELDS.get(wtype)) or ())
         or None,
@@ -263,15 +260,9 @@ class WebWidgetSettings(QDialog):
         return theme
 
     def _init(self):
-        from ..i18n import web_catalog
-
-        try:
-            i18n = web_catalog()
-        except Exception:
-            i18n = {}
         state = self._state()
         focus = {"range_btn": "ranges"}.get(self._focus)  # ("Edit Buttons..." opens on the Range Buttons)
-        return {"state": state, "theme": self._theme(), "i18n": i18n, "focus": focus}
+        return {"state": state, "theme": self._theme(), "i18n": _web_i18n(), "focus": focus}
 
     def _state(self):
         st = self._schema_state()
@@ -441,16 +432,20 @@ class WebWidgetSettings(QDialog):
             return None, False
 
     def _heatmap_delete(self):
-        from aqt.utils import askUser
-
         from ..i18n import tr
 
         g = self.opts._palette_current()
-        if g is None or not askUser(tr("Delete the gradient {name}?", name=g["name"]), parent=self):
+        if g is None:
             return
-        self.opts.palette_delete()
-        self._preview()
-        self._push()
+
+        def answer(yes):
+            if yes:
+                self.opts.palette_delete()
+                self._preview()
+                self._push()
+
+        self.bridge.ask("confirm", {"title": tr("Delete"), "ok": tr("Delete"),
+                                    "text": tr("Delete the gradient {name}?", name=g["name"])}, answer)
 
     def _save(self):
         """The dialog's save_and_close, from the schema's values (its own controls never changed)."""

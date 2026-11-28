@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Deep Dive Stats contributors
-from .color_utils import blend_colors
 from .future_due_filters import (
     FUTURE_DUE_LABELS_LONG,
     FUTURE_DUE_LABELS_SHORT,
@@ -26,7 +25,6 @@ from .fsrs_filters import (
 )
 
 __all__ = [
-    "blend_colors",
     "FUTURE_DUE_LABELS_LONG",
     "FUTURE_DUE_LABELS_SHORT",
     "FUTURE_DUE_RANGES",

@@ -6,7 +6,6 @@ from ...const import (
     CHART_BINNING_SCALE,
     COLOR_DEFAULTS,
     LAST_YEAR,
-    RETENTION_SERIES_COLOR_KEY,
     REVLOG_RESCHED,
     Period,
     STAT_KEY_TO_COLOR_KEY,
@@ -14,9 +13,18 @@ from ...const import (
     get_chart_color,
     get_color,
 )
-from ...utils import format_hours, rollover_hour, excluded_decks_clause, day_end_with_rollover
-from .shared.menu import StyledMenu
-from .theme.icons import get_svg_icon
+from ...utils import format_hours, rollover_hour, excluded_decks_clause
+
+
+def __getattr__(name):
+    if name == "StyledMenu":
+        from .shared.menu import StyledMenu
+        return StyledMenu
+    if name == "get_svg_icon":
+        from .theme.icons import get_svg_icon
+        return get_svg_icon
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "ADAPTIVE_CHART_BINNING",
@@ -24,7 +32,6 @@ __all__ = [
     "Config",
     "COLOR_DEFAULTS",
     "LAST_YEAR",
-    "RETENTION_SERIES_COLOR_KEY",
     "REVLOG_RESCHED",
     "Period",
     "STAT_KEY_TO_COLOR_KEY",
@@ -34,7 +41,6 @@ __all__ = [
     "excluded_decks_clause",
     "format_hours",
     "rollover_hour",
-    "day_end_with_rollover",
     "get_chart_color",
     "get_color",
     "get_svg_icon",

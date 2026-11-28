@@ -195,9 +195,10 @@ class PopulationMixin:
                 ri = dict(ctx.get("review_intervals") or {})
                 ri.update({"distribution": dict(a["ivl"]), "total": itotal, "p50": p50, "p95": p95})
                 ctx["counts"] = new_counts
+                _tom = (hm_today + 1) if hm_today is not None else 1
                 ctx["future_due"] = {
                     "distribution": fd, "total": fd_total,
-                    "average": fd_total / max(1, 365), "tomorrow": fd.get(1, 0), "max_days": 3650,
+                    "average": fd_total / max(1, 365), "tomorrow": fd.get(_tom, fd.get(1, 0)), "max_days": 3650,
                 }
                 ctx["review_intervals"] = ri
                 try:
@@ -248,20 +249,22 @@ class PopulationMixin:
 
             # Always use full rebuild from fresh leaf data via hier_map
             # This is O(decks * ranges) but FSRS data is tiny (100-bucket histograms)
-            for tdid in list(self.cache.keys()):
-                children = self.hier_map.get(tdid, [tdid])
-                agg_s, agg_d, agg_r = {}, {}, {}
-                has_any = False
-                for cdid in children:
-                    fc = leaf_fsrs.get(cdid)
-                    if not fc: continue
-                    has_any = True
-                    for k, v in fc["stability"].items(): agg_s[k] = agg_s.get(k, 0) + v
-                    for k, v in fc["difficulty"].items(): agg_d[k] = agg_d.get(k, 0) + v
-                    for k, v in fc["retrievability"].items(): agg_r[k] = agg_r.get(k, 0) + v
-                if has_any:
+            with self._lock:
+                for tdid in list(self.cache.keys()):
+                    children = self.hier_map.get(tdid, [tdid])
+                    agg_s, agg_d, agg_r = {}, {}, {}
+                    for cdid in children:
+                        fc = leaf_fsrs.get(cdid)
+                        if not fc:
+                            continue
+                        for k, v in fc["stability"].items():
+                            agg_s[k] = agg_s.get(k, 0) + v
+                        for k, v in fc["difficulty"].items():
+                            agg_d[k] = agg_d.get(k, 0) + v
+                        for k, v in fc["retrievability"].items():
+                            agg_r[k] = agg_r.get(k, 0) + v
                     fsrs_v = {"stability": agg_s, "difficulty": agg_d, "retrievability": agg_r}
-                    for r_k in self.cache[tdid]:
+                    for r_k in list(self.cache[tdid].keys()):
                         if isinstance(self.cache[tdid].get(r_k), dict):
                             self.cache[tdid][r_k]["fsrs"] = fsrs_v
 

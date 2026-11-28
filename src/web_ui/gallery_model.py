@@ -160,8 +160,13 @@ class GalleryModel:
             tiles = self._section(f"stats:{group}", "stat", tr_name(group))
             for key in keys:
                 title = get_stat_card_default_title(key)
+                extra = (
+                    f" tomorrow {tr('Tomorrow')} {tr('Due Tomorrow')} future"
+                    if key == Config.DASH_SHOW_UPCOMING_DUE
+                    else (" due reviews backlog" if key == Config.DASH_SHOW_DUE_TODAY else "")
+                )
                 self._tile(tiles, Choice("stat_card", get_stat_card_name(key), stat_key=key), title, "stat",
-                           f"{title} {tr_name(group)} {tr('Stat card')} {get_stat_card_name(key)}", STAT_PIC, show_name=False,
+                           f"{title} {tr_name(group)} {tr('Stat card')} {get_stat_card_name(key)}{extra}", STAT_PIC, show_name=False,
                            pinned=key in stats, count=counts[("stat_card", key)] if counts is not None else None)
         if self.toggle and self._texts is None:
             return
@@ -234,11 +239,13 @@ class GalleryModel:
     def rename_saved(self, tid, name):
         from ..details.logic import saved_widgets
 
+        from ..i18n import tr
+
         t = self.tiles.get(str(tid))
         if t is None or not t.saved_id or not saved_widgets.rename(t.saved_id, name):
             return False
         t.name = str(name).strip()
-        t.search = f"{t.name} {t.search}".lower()
+        t.search = f"{t.name} {tr('My Widgets')} {t.choice.widget_type}".lower()
         return True
 
     def delete_saved(self, tid):
@@ -358,7 +365,7 @@ class GalleryModel:
         from ..details.widgets.pinned.main_menu.ui.card_chips import has_time_span
 
         span, days = self.span if self.span is not None else (None, None)
-        if span is not None and not has_time_span({"type": choice.widget_type, "stat_key": choice.stat_key}):
+        if span is not None and not has_time_span({"type": choice.widget_type, "stat_key": choice.stat_key, "template": choice.template}):
             span, days = None, None
         return span, days, (list(self.deck_ids) if self.deck_ids is not None else None)
 

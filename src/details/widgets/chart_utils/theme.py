@@ -66,27 +66,6 @@ def coerce_theme_context(context, default=ThemeContext.DETAILS):
     return default
 
 
-def apply_theme_context(widget, context=ThemeContext.DETAILS, include_children=False):
-    """Attach runtime theme-context properties to a widget subtree."""
-    if widget is None:
-        return
-    ctx = coerce_theme_context(context, default=ThemeContext.DETAILS)
-    ignore_forced = (ctx == ThemeContext.PINNED)
-    targets = [widget]
-    if include_children and hasattr(widget, "findChildren"):
-        try:
-            targets.extend(widget.findChildren(QObject))
-        except Exception:
-            log_swallowed()
-    for obj in targets:
-        try:
-            obj.setProperty("deepdivestats_theme_context", ctx.value)
-            obj.setProperty("deepdivestats_ignore_forced_dark_theme", ignore_forced)
-        except Exception:
-            continue
-    _ANCESTOR_FLAGS.clear()  # the flags just changed (see _memo_flag)
-
-
 def resolve_widget_theme_context(widget, default=ThemeContext.DETAILS):
     """Resolve explicit theme context from widget ancestry with a safe default."""
     if widget is None:

@@ -49,7 +49,7 @@ def open_time_span_settings(manager):
         def refresh_styles(self):
             return
 
-    host = _TimeSpanConfigHost(manager._config_manager, parent=mw)
+    host = _TimeSpanConfigHost(manager._get_config_manager(), parent=mw)
     from ......web_ui.settings import open_settings_window
 
     try:
@@ -134,9 +134,7 @@ def _undo_unpin(manager, snapshot):
 
 
 def reset_widget_size(manager, wid):
-    WidgetRegistry.update_setting(wid, "width", None)
-    WidgetRegistry.update_setting(wid, "height", None)
-    WidgetRegistry.update_setting(wid, "col_span", None)
+    WidgetRegistry.update_settings_bulk(wid, {"width": None, "height": None, "col_span": None})
     manager.refresh()
 
 

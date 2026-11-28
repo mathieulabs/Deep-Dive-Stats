@@ -11,32 +11,10 @@
   const COLOR_KEY = {all: 'retention', young: 'young', mature: 'mature', true: 'cram'};
   const BAR_SHARE = 0.35;
 
-  function binSize(n, scale){
-    let base;
-    if (n <= 31) base = 1; else if (n <= 90) base = 2; else if (n <= 185) base = 3; else if (n <= 366) base = 7;
-    else if (n <= 730) base = 14; else if (n <= 1850) base = 30; else if (n <= 3650) base = 60; else base = 90;
-    const ladder = [1, 2, 3, 7, 14, 30, 60, 90];
-    scale = scale || 100;
-    const step = scale <= 60 ? -2 : (scale < 90 ? -1 : (scale <= 110 ? 0 : (scale <= 170 ? 1 : 2)));
-    if (!step) return base;
-    let pos = ladder.indexOf(base); if (pos < 0) pos = 0;
-    return ladder[Math.max(0, Math.min(ladder.length - 1, pos + step))];
-  }
+  function binSize(n, scale){ return U.binSizeLadder(n, scale); }
   function fmtCompact(v){ return Math.abs(v - Math.round(v)) < 1e-6 ? U.formatNum(Math.round(v)) : U.trimNum(v, 1); }
 
-  // Mean of the rate over the rows; active_only skips the days without reviews.
-  // slopes of the smooth curve through pts (the same monotone cubic as DD.cu.smoothPath)
-  function tangents(pts){
-    const n = pts.length, ms = new Array(n).fill(0);
-    if (n < 3) return ms;
-    const last = n - 1, hs = [], ds = [];
-    for (let i = 0; i < last; i++){ const hh = pts[i + 1][0] - pts[i][0]; if (hh <= 0) return new Array(n).fill(0); hs.push(hh); ds.push((pts[i + 1][1] - pts[i][1]) / hh); }
-    ms[0] = ds[0]; ms[last] = ds[last - 1];
-    for (let i = 1; i < last; i++){ const d0 = ds[i - 1], d1 = ds[i]; if (d0 * d1 > 0){ const h0 = hs[i - 1], h1 = hs[i]; ms[i] = 3 * (h0 + h1) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1); } }
-    if (ds[0] === 0 || ms[0] * ds[0] < 0) ms[0] = 0;
-    if (ds[last - 1] === 0 || ms[last] * ds[last - 1] < 0) ms[last] = 0;
-    return ms;
-  }
+  function tangents(pts){ return U.monotoneSlopes(pts, false); }
   function avgRows(rows, activeOnly){
     const vals = [];
     (rows || []).forEach(function(it){
@@ -112,6 +90,11 @@
     binStep(){ const n = this.zoom ? this.zoom[1] - this.zoom[0] : this.total(); return this.options.binning ? binSize(n, (DD.settings && DD.settings.bin_scale) || 100) : 1; }
     setPayload(p){ this.payload = p; this.zoom = null; this.morph = null; this.cam = null; this.real = this.disp = display(this.srcData(), this.options); }
     refresh(){ this.morph = null; this.real = this.disp = display(this.srcData(), this.options); }
+    currentAvgs(){
+      const out = {}, ao = this.options.avg_on_active_days, d = this.disp, src = this.srcData();
+      KEYS.forEach(function(k){ out[k] = (d && d._avg && d._avg[k] !== undefined) ? d._avg[k] : avgRows(src[k], ao); });
+      return out;
+    }
     // value transition between two display models (300 ms, InOutCubic): both resampled on the union grid U0
     // (precomputed once in this.morph._prep), the gaps of each filled by a straight
     // line between its neighbours, with a mask of the real points; values glide, segments fade with the masks
@@ -232,8 +215,10 @@
           }
           series[k] = {n: n, U: U, of: of, om: om, nf: nf, nm: nm, hadOld: hadOld, so: so, sn: sn, oCnt: oCnt, nCnt: nCnt, lbls: lbls, cands: cands};
         });
+        const srcNow = this.srcData();
         KEYS.forEach(function(k){
-          const oa0 = avgRows(a[k], ao), na0 = (hideK === k) ? null : avgRows(b[k], ao);
+          const oa0 = M.avgFrom ? (M.avgFrom[k] !== undefined ? M.avgFrom[k] : null) : avgRows(a[k], ao);
+          const na0 = (hideK === k) ? null : avgRows(srcNow[k], ao);
           if (oa0 === null && na0 === null) return;
           avgs[k] = {oa: oa0 === null ? na0 : oa0, na: na0 === null ? oa0 : na0, oa0: oa0 !== null ? 1 : 0, na0: na0 !== null ? 1 : 0};
         });
@@ -367,7 +352,7 @@
     }
     _mb(){ return this.canvas.closest && this.canvas.closest('.ddp') ? 24 : 30; }
     _resize(){
-      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h, dpr = f.dpr;
+      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       this.w = w; this.h = h;
     }
     seriesColor(k){ return this.colors[COLOR_KEY[k]] || this.colors.total_line; }
@@ -402,7 +387,8 @@
       }
       if (lo === Infinity) return [0, 100];
       lo = Math.floor(lo); hi = Math.ceil(hi);
-      if (hi <= lo) hi = lo + 1;
+      // at least 4 points tall: a flat 100% (a small deck) wrote 100 five times on a 100-101 axis
+      if (hi - lo < 4){ hi = Math.min(100, Math.max(hi, lo + 4)); lo = Math.max(0, hi - 4); }
       return [lo, hi];
     }
     counts(n, src){
@@ -796,7 +782,7 @@
         const it = d[k][i], v = it[1], hasC = it.length >= 3 && it[2];
         if (v == null && !(hasC && it[2][1])) return;
         let txt = v == null ? 'too few reviews' : fmtCompact(v) + '%';
-        if (hasC) txt += ' (' + U.formatNum(it[2][0]) + '/' + U.formatNum(it[2][1]) + ')';
+        if (hasC && !d._morph) txt += ' (' + U.formatNum(it[2][0]) + '/' + U.formatNum(it[2][1]) + ')';
         rows.push('<div class="row"><span class="swatch" style="background:' + this.seriesColor(k) + '"></span><span class="label">' + LABELS[k] + '</span><span class="value">' + txt + '</span></div>');
       }, this);
       return rows.join('');
@@ -834,14 +820,15 @@
       b.style.background = on ? U.rgba(col, dark ? 0.16 : 0.12) : 'transparent';
       b.style.fontWeight = '700';
       b.addEventListener('click', function(){
-        const prevDisp = chart.disp, prevRange = chart.rangeOf(prevDisp), prevBars = chart._lastBars, turningOn = !chart.options.visible[k];
+        const prevDisp = chart.disp, prevRange = chart.rangeOf(prevDisp), prevBars = chart._lastBars, prevAvgs = chart.currentAvgs(), turningOn = !chart.options.visible[k];
         const vis = Object.assign({}, chart.options.visible); vis[k] = turningOn;
         chart.options.visible = vis;
         if (chart.refresh) chart.refresh();
         if (!DD._noAnim && chart.progress >= 1 && prevDisp){
           const from = {};
           KEYS.forEach(function(sk){ from[sk] = (sk === k && turningOn) ? [] : (prevDisp[sk] || []); });
-          chart.morph = {from: from, start: null, k: 0.75 * (DD.speed ? DD.speed() : 1), rFrom: prevRange,
+          if (turningOn) prevAvgs[k] = null;
+          chart.morph = {from: from, avgFrom: prevAvgs, start: null, k: 0.75 * (DD.speed ? DD.speed() : 1), rFrom: prevRange,
             hiding: turningOn ? null : k,
             barRatios: prevBars ? prevBars.ratios.slice() : undefined, cFrom: prevBars ? prevBars.top : undefined};
         }
@@ -909,7 +896,7 @@
           if (on !== !!chart.hoverAvg[k]){ chart.hoverAvg[k] = on; achanged = true; }
           if (on) labels.push(k);
         });
-        showAvgLabels(labels);
+        if (achanged) showAvgLabels(labels);
         if (achanged || idx !== chart.hoverIdx){ chart.hoverIdx = idx; state.last = true; DD.frame.kick(); }
       });
       const avgLabels = {};
@@ -936,7 +923,7 @@
       // zoom: drag a zone, Ctrl+wheel, Shift+wheel to slide, double-click to reset
       chart.canvas.style.cursor = 'default';
       let drag = null;
-      function absAt(mx){ const g = chart._g; const i = chart.indexAt(mx); return (chart.zoom ? chart.zoom[0] : 0) + i * chart.binStep(); }
+      function absAt(mx){ const i = chart.indexAt(mx); return (chart.zoom ? chart.zoom[0] : 0) + i * chart.binStep(); }
       function zoomTo(a, b){
         chart.setZoom(a, b); head(ctx.head, chart.payload, chart); state.last = true; DD.frame.kick();
         if (inst.zoom.bar) inst.zoom.bar();
@@ -948,16 +935,19 @@
         if (e.button !== 0) return;
         const r = chart.canvas.getBoundingClientRect(), x = e.clientX - r.left, g = chart._g;
         if (!g || x < g.ml || x > g.ml + g.plotW) return;
-        drag = {x0: x}; chart.sel = [x, x]; tip.style.display = 'none'; chart._tipIdx = null; chart.hoverIdx = -1;
+        drag = {x0: x, synth: !e.isTrusted}; chart.sel = [x, x];
       });
       const onMove = function(e){
-        if (!drag) return;
+        if (!drag || (drag.synth && e && e.isTrusted)) return;
         const r = chart.canvas.getBoundingClientRect(), g = chart._g;
-        chart.sel = [drag.x0, Math.max(g.ml, Math.min(g.ml + g.plotW, e.clientX - r.left))];
+        if (!g) return;
+        const x = Math.max(g.ml, Math.min(g.ml + g.plotW, e.clientX - r.left));
+        if (Math.abs(x - drag.x0) >= 6){ tip.style.display = 'none'; chart._tipIdx = null; chart.hoverIdx = -1; }
+        chart.sel = [drag.x0, x];
         state.last = true; DD.frame.kick();
       };
-      const onUp = function(){
-        if (!drag) return;
+      const onUp = function(e){
+        if (!drag || (drag.synth && e && e.isTrusted)) return;
         const sel = chart.sel; drag = null; chart.sel = null; state.last = true; DD.frame.kick();
         if (!sel || Math.abs(sel[1] - sel[0]) < 6) return;
         const lo = Math.min(sel[0], sel[1]), hi = Math.max(sel[0], sel[1]);
@@ -1063,6 +1053,7 @@
       const inst = {
         update: function(data){
           const old = (chart.morph && chart.disp) ? chart.disp : chart.real, had = old && KEYS.some(function(k){ return old[k] && old[k].length; });
+          const oldAvgs = chart.currentAvgs();
           const oldRawLabels = chart.rawLabels();
           const shown = chart.progress >= 1, live = ctx.animate && !DD._noAnim;
           // to an empty deck: the lines fade out over the empty chart (a picture of them, 300 ms)
@@ -1096,7 +1087,7 @@
           } catch (e) { from = old; }
           if (ctx.animate && !had && !shown){ chart.progress = 0; state.start = null; }  // the very first data: the intro
           // from an empty deck too, the lines rise and fade in from nothing
-          else if (live && hasNew && (had || shown)) chart.morph = {from: had ? from : {}, oldLabels: oldRawLabels, start: null, k: DD.calm ? DD.calm() : 1};
+          else if (live && hasNew && (had || shown)) chart.morph = {from: had ? from : {}, avgFrom: had ? oldAvgs : {}, oldLabels: oldRawLabels, start: null, k: DD.calm ? DD.calm() : 1};
           else if (snap && !hasNew) chart.fadeOut = {img: snap, start: null, k: DD.calm ? DD.calm() : 1};
           if (DD.dev){
             const cnt = function(dd){ return KEYS.map(function(k){ return k + ' ' + ((dd && dd[k]) || []).filter(function(r){ return r && r[1] != null; }).length; }).join(', '); };
@@ -1129,10 +1120,11 @@
         // adaptive zoom: other rows shown over range (null = all), the lines glide from what is shown
         swap: function(data, range){
           const old = (chart.morph && chart.disp) ? chart.disp : chart.real;
+          const oldAvgs = chart.currentAvgs();
           chart.setPayload(data);
           const n = chart.total();
           if (range && !(range[0] <= 0 && range[1] >= n)){ chart.zoom = [Math.max(0, range[0]), Math.min(n, range[1])]; chart.refresh(); }
-          if (!DD._noAnim && old && KEYS.some(function(k){ return old[k] && old[k].length; })) chart.morph = {from: old, start: null, k: 1};
+          if (!DD._noAnim && old && KEYS.some(function(k){ return old[k] && old[k].length; })) chart.morph = {from: old, avgFrom: oldAvgs, start: null, k: 1};
           head(ctx.head, data, chart); state.last = true; DD.frame.kick(); if (inst.zoom.bar) inst.zoom.bar();
         },
       };

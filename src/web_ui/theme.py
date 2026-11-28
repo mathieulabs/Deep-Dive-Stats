@@ -9,9 +9,7 @@ def _rgba(color):
     return f"rgba({color.red()},{color.green()},{color.blue()},{color.alpha() / 255.0:.3f})"
 
 
-def _mix_hex(a, b, k):
-    a, b = a.lstrip("#"), b.lstrip("#")
-    return "#" + "".join("%02x" % int(round(int(a[i:i + 2], 16) + (int(b[i:i + 2], 16) - int(a[i:i + 2], 16)) * k)) for i in (0, 2, 4))
+from ..utils import mix_hex as _mix_hex
 
 
 def _hover_css(t, is_dark):

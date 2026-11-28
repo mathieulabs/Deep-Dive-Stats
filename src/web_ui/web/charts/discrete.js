@@ -57,19 +57,26 @@
     return hex2({r: p.r + (q.r - p.r) * w, g: p.g + (q.g - p.g) * w, b: p.b + (q.b - p.b) * w});
   }
 
+  let _barGradCache = {}, _barGradCount = 0;
   // draw_bar_rect(): the soft vertical fade of a bar, and its softly rounded top corners
   function barFill(ctx, hex, y, bw, bh, alphaF, dark, gradK){
     const sk = U.smoothK((bw - 2) / 4) * U.smoothK((bh - 2) / 8);
     const k = gradK * sk;
     if (sk > 0.01 && alphaF > 0){
-      const g = ctx.createLinearGradient(0, y, 0, y + bh);
-      if (dark){
-        g.addColorStop(0, U.rgba(U.scaleV(hex, (100 + Math.round(14 * k)) / 100), alphaF));
-        g.addColorStop(1, U.rgba(U.scaleV(hex, 100 / (100 + Math.round(30 * k))), Math.max(30 / 255, alphaF * (1 - 0.12 * k))));
-      } else {
-        g.addColorStop(0, U.rgba(hex, alphaF));
-        g.addColorStop(1, U.rgba(hex, Math.max(30 / 255, alphaF * (1 - 0.38 * k))));
+      const ck = hex + '|' + Math.round(k * 50) + '|' + Math.round(alphaF * 100) + '|' + (dark ? 1 : 0);
+      let stops = _barGradCache[ck];
+      if (!stops){
+        if (_barGradCount > 256){ _barGradCache = {}; _barGradCount = 0; }
+        stops = dark
+          ? [U.rgba(U.scaleV(hex, (100 + Math.round(14 * k)) / 100), alphaF),
+             U.rgba(U.scaleV(hex, 100 / (100 + Math.round(30 * k))), Math.max(30 / 255, alphaF * (1 - 0.12 * k)))]
+          : [U.rgba(hex, alphaF),
+             U.rgba(hex, Math.max(30 / 255, alphaF * (1 - 0.38 * k)))];
+        _barGradCache[ck] = stops; _barGradCount++;
       }
+      const g = ctx.createLinearGradient(0, y, 0, y + bh);
+      g.addColorStop(0, stops[0]);
+      g.addColorStop(1, stops[1]);
       return g;
     }
     return U.rgba(hex, alphaF);
@@ -99,18 +106,7 @@
   U.barFill = barFill; U.roundedBar = roundedBar; U.gradientColor = gradientColor; U.barRadius = barRadius; U.hoverColumn = hoverColumn;
 
   // ---- bins -------------------------------------------------
-  function binSize(n, scale){
-    let base;
-    if (n <= 31) base = 1; else if (n <= 90) base = 2; else if (n <= 185) base = 3; else if (n <= 366) base = 7;
-    else if (n <= 730) base = 14; else if (n <= 1850) base = 30; else if (n <= 3650) base = 60; else base = 90;
-    const ladder = [1, 2, 3, 7, 14, 30, 60, 90];
-    scale = scale || 100;
-    const step = scale <= 60 ? -2 : (scale < 90 ? -1 : (scale <= 110 ? 0 : (scale <= 170 ? 1 : 2)));
-    if (!step) return base;
-    let pos = ladder.indexOf(base);
-    if (pos < 0) pos = 0;
-    return ladder[Math.max(0, Math.min(ladder.length - 1, pos + step))];
-  }
+  function binSize(n, scale){ return U.binSizeLadder(n, scale); }
 
   // A zoom of the histograms of days (Review Intervals, Interval Load, Stability), as Future Due's: opts._zoom the days
   // [a, b) shown (DiscreteChart.snapZoom). Within their days [lo, hi]: its days [a, b], null when it shows them all
@@ -472,7 +468,7 @@
       return m;
     }
     _resize(){
-      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h, dpr = f.dpr;
+      const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       this.w = w; this.h = h;
     }
     // a change of data / option morphs the bars from the old model to the new one (the charts' value transition)
@@ -735,7 +731,6 @@
           const ts = ns || os || [0, 0, 0], fs = os || ts;
           out.parts.shares.push([0, 1, 2].map(function(k){ return lerp(fs[k], ts[k]); }));
           // a bar of a chart with no breakdown before splits its own height in the new shares
-          const tsum = nsum || osum || [0, 0, 0];
           out.parts.sums.push([0, 1, 2].map(function(k){ return lerp(osum ? osum[k] : (o >= 0 ? a.values[o] * (ts[k] / Math.max(1e-9, ts[0] + ts[1] + ts[2])) : 0), nsum ? nsum[k] : 0); }));
         }
       }
@@ -792,7 +787,6 @@
     }
     baseRows(i){
       const m = this.m, t = BASE[this.type] || this.type, C = this.colors;
-      const noun = function(n, one, many){ return n === 1 ? one : many; };
       const fmt = U.formatNum;
       const running = function(){ let r = 0; for (let k = 0; k <= i; k++) r += m.values[k] || 0; return r; };
       const cum = this.options.show_cumulative !== false && !m.noCum;
@@ -810,7 +804,6 @@
           const sums = m.parts.sums[i], rows = [];
           rows.push({header: true, text: label, value: v ? DD.tn('{n} card', '{n} cards', v, {n: fmt(v)}) : ''});
           const names = m.parts.kind === 'result' ? ['Good', 'Again', 'Future'] : ['Mature', 'Young', 'Learning'];
-          const tot = sums[0] + sums[1] + sums[2];
           for (let k = 2; k >= 0; k--){
             const n = sums[k];
             if (n >= 0.05) rows.push({text: names[k], value: Number.isInteger(n) ? fmt(n) : U.trimNum(n, 1), color: C[m.parts.colors[k]]});
@@ -933,7 +926,9 @@
         const fmtV = (v) => (v === 0 ? '0' : (v >= 10 ? U.formatNum(Math.trunc(v)) : U.trimNum(v, 1)));
         // during a change (m.ax: its start and end tops, its progress) the values slide with the bars; the axis' own
         // 220 ms fades ran apart from them and left values half there
-        (m.ax ? DD.slideTicks(m.ax[0], m.ax[1], axisMax, m.ax[2], 4, plotH, {tag: this.type}) : DD.slideTicks(axisMax, axisMax, axisMax, 1, 4, plotH, {tag: this.type})).forEach((k) => {
+        // whole values only when the bars count things (cards, reviews): 0.2 of a card on the axis read oddly
+        const whole = values.every(function(v){ return Math.abs(v - Math.round(v)) < 1e-9; });
+        (m.ax ? DD.slideTicks(m.ax[0], m.ax[1], axisMax, m.ax[2], 4, plotH, {tag: this.type, whole: whole}) : DD.slideTicks(axisMax, axisMax, axisMax, 1, 4, plotH, {tag: this.type, whole: whole})).forEach((k) => {
           const y = mt + plotH * (1 - k.f), yl = Math.trunc(y) + 0.5;
           ctx.globalAlpha = k.a;
           ctx.strokeStyle = css(grid, Math.min(1, grid.a * (k.f <= 0.0005 ? 2.6 : 1.5))); ctx.lineWidth = 1;
@@ -1492,13 +1487,15 @@
       fill();
     }
     // one request at a time; while it runs, only the last day asked waits
+    let dead = false;
     function ask(at){
+      if (dead) return;
       if (busy){ next = at; return; }
       busy = true;
       const my = ++seq;
-      ctx.fetch({at: at}).then(function(d){ if (my === seq && d && !d.error) apply(d); }).catch(function(){}).then(function(){
+      ctx.fetch({at: at}).then(function(d){ if (!dead && my === seq && d && !d.error) apply(d); }).catch(function(){}).then(function(){
         busy = false;
-        if (next !== null){ const n = next; next = null; ask(n); }
+        if (!dead && next !== null){ const n = next; next = null; ask(n); }
       });
     }
     inp.addEventListener('input', function(){
@@ -1531,7 +1528,7 @@
         ask(picked);
         return true;
       },
-      destroy: function(){ clearTimeout(timer); seq++; if (ctx.head) delete ctx.head._ddDay; },
+      destroy: function(){ dead = true; next = null; clearTimeout(timer); seq++; if (ctx.head) delete ctx.head._ddDay; },
     };
   }
 
@@ -1708,16 +1705,19 @@
       if (e.button !== 0 || chart.m.emptyDeck) return;
       const x = xOf(e), g = chart.geo;
       if (!g || x < g.ml || x > g.ml + g.plotW) return;
-      drag = {x0: x}; chart.sel = [x, x]; if (tip) tip.style.display = 'none'; chart.hover = -1;
+      drag = {x0: x, synth: !e.isTrusted}; chart.sel = [x, x];
     }
     function move(e){
-      if (!drag) return;
+      if (!drag || (drag.synth && e && e.isTrusted)) return;
       const g = chart.geo;
-      chart.sel = [drag.x0, Math.max(g.ml, Math.min(g.ml + g.plotW, xOf(e)))];
+      if (!g) return;
+      const x = Math.max(g.ml, Math.min(g.ml + g.plotW, xOf(e)));
+      if (Math.abs(x - drag.x0) >= 6){ if (tip) tip.style.display = 'none'; chart.hover = -1; }
+      chart.sel = [drag.x0, x];
       state.last = true; DD.frame.kick();
     }
-    function up(){
-      if (!drag) return;
+    function up(e){
+      if (!drag || (drag.synth && e && e.isTrusted)) return;
       const sel = chart.sel; drag = null; chart.sel = null; state.last = true; DD.frame.kick();
       if (!sel || Math.abs(sel[1] - sel[0]) < 6) return;
       if (!chart.cam && !chart.morph && chart.progress >= 1) chart.draw();  // the zoom's first picture without the zone
@@ -1850,7 +1850,7 @@
         const inst = {
           machine: tm,
           update: function(data, hint){ if (tm && tm.keep(data)) return; const zp = zm && zm.get(); chart.setPayload(data, hint); headFor(type, data, ctx.head, chart.m); if (tm) tm.sync(data); pieShow(); state.last = true; DD.frame.kick(); zoomKept(zp); },
-          setOptions: function(o){ const zp = zm && zm.get(); chart.setOptions(o); pieShow(); state.last = true; DD.frame.kick(); zoomKept(zp); },
+          setOptions: function(o){ const zp = zm && zm.get(); chart.setOptions(o); if (pieInst && pieInst.setOptions) pieInst.setOptions(o); pieShow(); state.last = true; DD.frame.kick(); zoomKept(zp); },
           // the pie shown in place of the bars too (it kept the old theme's texts: white on a light theme): its colors,
           // and its slices' colors taken again from the new theme, drawn at once (the theme change fades the pictures)
           setTheme: function(){

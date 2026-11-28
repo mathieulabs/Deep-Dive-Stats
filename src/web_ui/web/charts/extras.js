@@ -22,7 +22,6 @@
   const MEASURE_NAMES = {cards: 'Cards', notes: 'Notes', average: 'Average per Card', load: 'Cards per Load', stable: 'Retrievability & Stability'};
   // the card types a chart of answers can count (DailyMetric card_types)
   const CARD_TYPE_NAMES = {all: 'All', learn: 'Learning', young: 'Young', mature: 'Mature', review: 'Young + Mature'};
-  const noun = function(n, one, many){ return n === 1 ? one : many; };
   const sumKeys = function(rows, keys){ const t = {}; keys.forEach(function(k){ t[k] = 0; }); (rows || []).forEach(function(r){ keys.forEach(function(k){ t[k] += Number(r[k]) || 0; }); }); return t; };
 
   // ---- header stats ----
@@ -484,20 +483,18 @@
     Object.defineProperty(st, 'colors', {get: function(){ return DD.theme.chart; }});
     Object.defineProperty(st, 'hoverIdx', {get: function(){ return st.hover; }, set: function(v){ st.hover = v; }});
     const counts = function(d){ return (d && d.counts) || {}; };
-    function top(){ let m = 0; const c = counts(st.data); Object.keys(c).forEach(function(k){ if (c[k] > m) m = c[k]; }); return m; }
-    function share(key){
-      const tp = top(), n = Number(counts(st.data)[key] || 0);
-      const nw = (tp > 0 && n > 0) ? Math.max(0.12, Math.sqrt(n / tp)) : 0;
-      if (st.t >= 1) return nw;
-      const old = Number(st.from[key] || 0);
-      return old + (nw - old) * st.t;
+    function topOf(d){ let m = 0; const c = counts(d); for (const k in c){ if (c[k] > m) m = c[k]; } return m; }
+    function makeShare(d, useFrom){
+      const c = counts(d), tp = topOf(d);
+      return function(key){
+        const n = Number(c[key] || 0);
+        const nw = (tp > 0 && n > 0) ? Math.max(0.12, Math.sqrt(n / tp)) : 0;
+        if (!useFrom || st.t >= 1) return nw;
+        const old = Number(st.from[key] || 0);
+        return old + (nw - old) * st.t;
+      };
     }
-    // a share of a grid of other data (the old one while By Day is switched): no transition of its own
-    function shareOf(d, key){
-      let tp = 0; const c = counts(d); Object.keys(c).forEach(function(k){ if (c[k] > tp) tp = c[k]; });
-      const n = Number(c[key] || 0);
-      return (tp > 0 && n > 0) ? Math.max(0.12, Math.sqrt(n / tp)) : 0;
-    }
+    function share(key){ return makeShare(st.data, true)(key); }
     function rowDays(d){ return (d || st.data).monday_first ? [0, 1, 2, 3, 4, 5, 6] : [6, 0, 1, 2, 3, 4, 5]; }
     // the grid's rows: the 7 days of the week, or (By Day) the days of the period, keyed in counts by 'key,hour'
     function rowList(d){
@@ -535,10 +532,10 @@
     function draw(){
       g.clearRect(0, 0, st.w, st.h);
       const sw = st.swap;
-      if (!sw || st.t >= 1){ st.swap = null; st.geo = grid(st.data, share, null, true); return; }
+      if (!sw || st.t >= 1){ st.swap = null; st.geo = grid(st.data, makeShare(st.data, true), null, true); return; }
       const e = st.t * st.t * (3 - 2 * st.t);
       grid(sw.data, function(k){ return sw.share[k] || 0; }, function(){ return Math.max(0, 1 - e * 1.6); }, false);
-      st.geo = grid(st.data, function(k){ return shareOf(st.data, k); }, function(row, nr){
+      st.geo = grid(st.data, makeShare(st.data, false), function(row, nr){
         const at = 0.25 + 0.45 * (nr > 1 ? row / (nr - 1) : 0);  // this row's start in the transition
         return Math.max(0, Math.min(1, (e - at * 0.6) / 0.4));
       }, true);

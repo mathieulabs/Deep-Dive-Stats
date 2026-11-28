@@ -30,18 +30,6 @@ def _refresh_after_config_change(source: str) -> None:
     except Exception:
         log_swallowed()
     try:
-        from .details.widgets.chart_utils import drawing as _drawing
-
-        _drawing._STYLE_CACHE[0] = 0.0
-    except Exception:
-        log_swallowed()
-    try:
-        from .details.widgets.chart_utils.binning import invalidate_binning_level_cache
-
-        invalidate_binning_level_cache()
-    except Exception:
-        log_swallowed()
-    try:
         from .details.widgets.pinned.widget_factory.builders import stat_card as _stat_card
 
         _stat_card._STAT_VALUE_CACHE.clear()
@@ -80,9 +68,6 @@ def _refresh_after_config_change(source: str) -> None:
 
 def _drop_style_caches() -> None:
     try:
-        from .details.widgets.chart_utils import drawing as _drawing
-
-        _drawing._STYLE_CACHE[0] = 0.0
         from .details.widgets.pinned.main_menu.manager import MainMenuWidgetManager
 
         if MainMenuWidgetManager.instance_exists():

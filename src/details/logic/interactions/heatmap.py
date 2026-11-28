@@ -57,12 +57,13 @@ class HeatmapInteractions:
                 cfg = ConfigManager(mw)
                 did_limit = HistoryProvider._get_did_limit(cfg, did)
 
+                from ....utils import revlog_id_range_sql
+
                 sql = f"""
                     SELECT DISTINCT cards.id 
                     FROM revlog 
                     JOIN cards ON revlog.cid = cards.id 
-                    WHERE (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms} 
-                    AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+                    WHERE {revlog_id_range_sql(start_ms, end_ms)}
                     {did_limit} {excluded_days_clause()}
                 """
                 cids = mw.col.db.list(sql)

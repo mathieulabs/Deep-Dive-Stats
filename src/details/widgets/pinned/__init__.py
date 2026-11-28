@@ -4,16 +4,9 @@
 """Pinned widgets package.
 
 - WidgetRegistry: logic.widget_registry
-- PinnedViewSelectorDialog: pinned.dialogs.view_selector
+(The deck and view pickers are dialogs of the page itself: web_ui/web/dialogs.js.)
 """
 
-from .dialogs import DeckMultiSelectDialog, DELETED_TOKEN, MAIN_MENU_TOKEN, PinnedViewSelectorDialog
 from .store import WidgetRegistry
 
-__all__ = [
-    "WidgetRegistry",
-    "DeckMultiSelectDialog",
-    "DELETED_TOKEN",
-    "PinnedViewSelectorDialog",
-    "MAIN_MENU_TOKEN",
-]
+__all__ = ["WidgetRegistry"]

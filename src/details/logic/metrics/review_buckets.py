@@ -43,11 +43,21 @@ def range_from_days(days):
     return int(first.timestamp() * 1000), int(last.timestamp() * 1000)
 
 
+def _clear_cache():
+    with _LOCK:
+        _CACHE.clear()
+
+
+from .revlog_stamp import register_cache as _register_cache  # noqa: E402
+
+_register_cache(_clear_cache)
+
+
 def _memo(key, compute):
     try:
-        from .revlog_stamp import revlog_stamp
+        from .revlog_stamp import cards_stamp, revlog_stamp
 
-        stamp = revlog_stamp()  # (kept: one read of the history for all the charts)
+        stamp = (revlog_stamp(), cards_stamp())  # (kept: one read of the history/cards for all the charts)
     except Exception:
         stamp = None
     full = (key, stamp, id(mw.col))
@@ -200,12 +210,12 @@ def day_hour_counts(limit, start_ms, end_ms):
     starts at the rollover hour), the hour the clock's: a review at 1:00 is in the evening before."""
     from .. import rollover_hour
 
-    roll = int(rollover_hour() or 0) * 3600
+    roll_h = int(rollover_hour() or 0)
     excl = _excl()
 
     def compute():
         rows = mw.col.db.all(f"""
-            SELECT strftime('%Y-%m-%d', revlog.id / 1000 - {roll}, 'unixepoch', 'localtime') AS d,
+            SELECT strftime('%Y-%m-%d', revlog.id / 1000, 'unixepoch', 'localtime', '-{roll_h} hours') AS d,
                    CAST(strftime('%H', revlog.id / 1000, 'unixepoch', 'localtime') AS INTEGER) AS h,
                    COUNT(*)
             FROM revlog {_join(limit, excl)}
@@ -215,7 +225,7 @@ def day_hour_counts(limit, start_ms, end_ms):
         """)
         return {(str(d), int(h)): int(n) for d, h, n in rows}
 
-    return _memo(("dayhour", limit, start_ms, end_ms, roll, excl), compute)
+    return _memo(("dayhour", limit, start_ms, end_ms, roll_h, excl), compute)
 
 
 def rating_times(limit, start_ms, end_ms, minutes=False, kinds=None):
@@ -225,12 +235,12 @@ def rating_times(limit, start_ms, end_ms, minutes=False, kinds=None):
     card kinds (kinds_of)."""
     from .. import rollover_hour
 
-    roll = int(rollover_hour() or 0) * 3600
+    roll_h = int(rollover_hour() or 0)
     excl = _excl()
     if minutes:
         key = "revlog.id / 60000"
     else:
-        key = f"strftime('%Y-%m-%d', revlog.id / 1000 - {roll}, 'unixepoch', 'localtime')"
+        key = f"strftime('%Y-%m-%d', revlog.id / 1000, 'unixepoch', 'localtime', '-{roll_h} hours')"
 
     def compute():
         rows = mw.col.db.all(f"""
@@ -242,7 +252,7 @@ def rating_times(limit, start_ms, end_ms, minutes=False, kinds=None):
         """)
         return {(int(d) if minutes else str(d), int(e)): int(ms or 0) for d, e, ms in rows}
 
-    return _memo(("ratingtime", limit, start_ms, end_ms, roll, bool(minutes), tuple(kinds or ()), excl), compute)
+    return _memo(("ratingtime", limit, start_ms, end_ms, roll_h, bool(minutes), tuple(kinds or ()), excl), compute)
 
 
 def first_answers(limit, start_ms, end_ms):

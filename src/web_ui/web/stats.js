@@ -6,7 +6,7 @@
   const THRESHOLD_MULT = 1.2, MIN_FIT = 0.4, MAX_FIT = 1.0, FIT_EXP = 1.6;
   const FIT_VALUE_BASE = 5.5, FIT_VALUE_GAIN = 7.0, FIT_TITLE_BASE = 3.5, FIT_TITLE_GAIN = 2.7;
   const FIT_MARGIN_BASE = 3, FIT_MARGIN_GAIN = 5, GROW_EXP = 0.5, MAX_GROW = 1.3;
-  const BASE_H = 32, HEIGHT_GAIN = 32, SPACING = 6, RADIUS = 14;
+  const BASE_H = 32, HEIGHT_GAIN = 32, SPACING = 6;
   const PT = 96 / 72; // point sizes at 96 dpi
 
   function parse(hex){
@@ -117,7 +117,7 @@
 
 
   // ---- value roll: the number counts from the old value to the new one ----
-  const ROLL_MS = 180;  // ROLL_ANIM_DURATION_MS, InOutCubic
+  const ROLL_MS = 220;  // ~460ms pinned (2.1x), ~530ms Deep Dive (2.4x), 220ms zoom, OutQuart
   function parseRoll(text){
     const m = /^([^\d\-+]*)(-?\d[\d,]*(?:\.\d+)?)(.*)$/.exec(String(text).trim());
     if (!m || !/^\s*[%a-zA-Z]*$/.test(m[3])) return null;
@@ -265,9 +265,11 @@
   const TU = {h: 'hour', hr: 'hour', min: 'minute', m: 'minute'};
   function rollPlan(oldT, newT){
     let a = parseRoll(oldT), b = parseRoll(newT);
+    // to or from N/A (a deck without reviews in the period): the number counts from / down to 0 in its own unit (a
+    // percent, a count, a time), as the other changes count; going to N/A, setValue fades the 0 out into the N/A
     if (!a || !b){
-      if (a && a.kind === 'percent' && isNA(newT)) b = {kind: 'percent', val: 0, dec: a.dec, prefix: a.prefix, suffix: '%'};
-      else if (b && b.kind === 'percent' && isNA(oldT)) a = {kind: 'percent', val: 0, dec: b.dec, prefix: b.prefix, suffix: '%'};
+      if (a && isNA(newT)) b = Object.assign({}, a, {val: 0});
+      else if (b && isNA(oldT)) a = Object.assign({}, b, {val: 0});
     }
     if (!a || !b || a.kind !== b.kind) return null;
     if (a.prefix !== b.prefix || a.suffix !== b.suffix){
@@ -283,8 +285,6 @@
     return {from: a.val, to: b.val, dec: b.dec, kind: b.kind, prefix: b.prefix, suffix: b.suffix};
   }
 
-  const MINW = 0.62;   // a card narrower than this (times its ideal width) goes to the next line
-  const LINE_GAP = 4;
 
   // Stat card SVG icons by metric type (toggleable globally or per card via Show Icons)
   const STAT_ICONS = {
@@ -307,7 +307,7 @@
     archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 14h4"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M10.3 21a2 2 0 0 0 3.4 0"/>',
-    alert: '<path d="M12 3 3 19h18L12 3zM12 9v4M12 16h.01"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     pulse: '<path d="M2 12h4l3-7 4 14 3-7h6"/>',
     anchor: '<circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21M5 12H2a10 10 0 0 0 20 0h-3"/>',
   };
@@ -323,7 +323,7 @@
     Cards_Total: 'cards', Cards_New: 'plus', Cards_Learning: 'book',
     Cards_Young: 'sprout', Cards_Mature: 'shield',
     Cards_Suspended: 'pause', Cards_Buried: 'archive', Cards_Deleted: 'trash',
-    Due_Today: 'bell', Backlog: 'alert',
+    Due_Today: 'bell', Due_Tomorrow: 'calendar', Upcoming_Due: 'calendar', Backlog: 'inbox',
     Avg_Retrievability: 'pulse', Avg_Stability: 'anchor',
   };
   function statIconPath(c){
@@ -547,23 +547,39 @@
       function setValue(d, key, text, durMs){
         const v = d.querySelector('.dd-sc-v');
         if (d._text === text){ return; }
-        const plan = rollPlan(d._text, text), old = d._text;
+        // a count to N/A cut short: the number still on screen is where the next change starts (not a 0 from the N/A)
+        const shown = rolls[key] && rolls[key].toNA ? v.textContent : d._text;
+        if (v._naFade){ v._naFade.cancel(); v._naFade = null; }
+        v.style.opacity = '';
+        const plan = rollPlan(shown, text), old = shown;
         d._text = text;
         if (rolls[key]) cancelAnimationFrame(rolls[key].raf);
+        const still = (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) || DD._noAnim || (DD.anim && DD.anim.on === false);
         if (!plan){ if (v._slotEnd) v._slotEnd(); v.textContent = text; delete rolls[key]; return; }
         // Stat_Num_Anim 'roll' (Settings > General > Animations): the digits roll instead of the number counting
-        const still = (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) || DD._noAnim || (DD.anim && DD.anim.on === false);
         if (DD.theme && DD.theme.num_anim === 'roll' && document.body.animate && !still && old != null){
           // dev trace: each roll, and one cut short by the next value (the digits jump to the end, then roll again)
           if (DD.dev) DD.trace('ANIMTRACE statroll ' + key + ' ' + old + ' -> ' + text + (v._slotEnd ? ' (cut the running one)' : '') + ' font ' + getComputedStyle(v).fontSize + ' @' + Math.round(performance.now()));
           delete rolls[key]; slotRoll(v, old, text, plan.to >= plan.from); return;
         }
         if (v._slotEnd) v._slotEnd();
-        const t0 = performance.now(), r = rolls[key] = {}, rollMs = durMs || (ROLL_MS * (DD.calm ? DD.calm() : 1));
+        const toNA = isNA(text), sp = DD.speed ? DD.speed() : 1;
+        const t0 = performance.now(), r = rolls[key] = {toNA: toNA}, rollMs = durMs || (ROLL_MS * (DD.calm ? DD.calm() : 1));
         (function step(now){
-          const t = Math.min(1, (now - t0) / rollMs), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          const t = Math.min(1, (now - t0) / rollMs), u = 1 - t, e = 1 - u * u * u * u;
           const cv = plan.from + (plan.to - plan.from) * e;
-          if (t >= 1){ v.textContent = text; delete rolls[key]; return; }
+          if (t >= 1){
+            v.textContent = text; delete rolls[key];
+            if (toNA && v.animate){
+              // the 0 has faded out: the N/A comes in from nothing in its place
+              v.style.opacity = '';
+              const inn = v._naFade = v.animate([{opacity: 0}, {opacity: 1}], {duration: 200 * sp, easing: 'ease-out'});
+              inn.onfinish = function(){ if (v._naFade === inn) v._naFade = null; };
+            }
+            return;
+          }
+          // going to N/A: the last part of the count (the number already near 0) fades out
+          if (toNA){ const f = Math.max(0, (t - 0.65) / 0.35); v.style.opacity = f > 0 ? String(1 - f) : ''; }
           // written only when the text changes (the count's last frames often show the same number), in its text node
           // (no node made and put in at each frame)
           const s = plan.prefix + fmtRoll(plan.dec > 0 ? cv : Math.round(cv), plan.dec, plan.kind) + (plan.kind === 'percent' ? '%' : plan.suffix);
@@ -777,7 +793,6 @@
           if (!best) return {line: 0, idx: 0, rect: lineEls[0].getBoundingClientRect(), after: true, vertical: true};
           return {line: best.line, idx: best.j + (best.after ? 1 : 0), rect: best.r, after: best.after, vertical: true};
         }
-        const rr = root.getBoundingClientRect();
         for (let i = 0; i < lineEls.length; i++){
           const r = lineEls[i].getBoundingClientRect();
           if (y >= r.top - 3 && y <= r.bottom + 3){
@@ -855,7 +870,7 @@
           drag: function(phase, x, y, card){
             if (!hooks.onLayout) return;
             if (phase === 'start') DD.touchEvent('pointer', 'pointerdown', x, y, card);
-            else DD.touchEvent('pointer', phase === 'move' ? 'pointermove' : 'pointerup', x, y);
+            else DD.touchEvent('pointer', phase === 'move' ? 'pointermove' : phase === 'cancel' ? 'pointercancel' : 'pointerup', x, y);
           },
           menu: DD.openMenuAt,
         });

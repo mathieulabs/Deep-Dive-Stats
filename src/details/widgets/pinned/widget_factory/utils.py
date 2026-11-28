@@ -495,7 +495,7 @@ def _history(deck_id, range_type=None, cache=None, fail_if_not_cached=False, his
     # Only allow small ranges to be synchronous to avoid UI freezes on large collections
     # Period.YEAR=3, Period.TOTAL=-1, Period.CUSTOM=4
     is_large_range = False
-    if range_type in [Period.YEAR, Period.LAST_YEAR, Period.TOTAL, Period.CUSTOM, Period.MONTH]:
+    if range_type in [Period.YEAR, Period.LAST_YEAR, Period.TOTAL, Period.CUSTOM, Period.MONTH, Period.THREE_MONTHS]:
          is_large_range = True
     elif isinstance(range_type, int) and range_type > 14: # Custom day count > 2 weeks
          is_large_range = True

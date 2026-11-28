@@ -30,7 +30,3 @@ class GlobalHistoryCache(
 
     def warmup_selected_decks(self, deck_ids, cfg=None):
         return _warmup.warmup_selected_decks(self, deck_ids, cfg=cfg)
-
-    def schedule_deferred_full_warmup(self, delay_ms=2000, batch_size=24, budget_ms=10, priority_deck_ids=None):
-        return _warmup.schedule_deferred_full_warmup(self, delay_ms=delay_ms, batch_size=batch_size,
-                                                     budget_ms=budget_ms, priority_deck_ids=priority_deck_ids)

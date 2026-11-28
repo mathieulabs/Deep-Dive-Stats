@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Deep Dive Stats contributors
 from datetime import datetime, timedelta
 from aqt import mw
-from .....utils import excluded_days_clause, excluded_days_need_cards
+from .....utils import excluded_days_clause, excluded_days_need_cards, revlog_id_range_sql
 from ... import REVLOG_RESCHED, Period, get_daystart_epoch_sql, get_rollover_offset_ms
 from .window import fetch_window
 from ... import rollover_hour
@@ -27,10 +27,11 @@ def fetch_history(
     align_with_added=False,
 ):
     """Fetch metrics for a specific range with appropriate granularity."""
+    from .....utils import home_deck_sql, revlog_ms_sql
     from ...logger import log_debug
 
     if is_deleted:
-        did_limit = "AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IS NULL"
+        did_limit = f"AND {home_deck_sql()} IS NULL"
     elif did_limit is None:
         did_limit = provider_cls._get_did_limit(addon_config, deck_id)
 
@@ -60,10 +61,11 @@ def fetch_history(
 
     join_clause = "LEFT JOIN cards ON revlog.cid = cards.id" if (did_limit or excluded_days_need_cards()) else ""
 
+    rev_ms = revlog_ms_sql()
     bin_expr = (
-        f"CAST(((CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END - {offset_ms}) / {ms_per_bin}) AS INT)"
+        f"CAST((({rev_ms} - {offset_ms}) / {ms_per_bin}) AS INT)"
         if is_hourly
-        else get_daystart_epoch_sql("CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END", is_ms=True)
+        else get_daystart_epoch_sql(rev_ms, is_ms=True)
     )
 
     if minimal:
@@ -76,8 +78,7 @@ def fetch_history(
             FROM revlog
             {join_clause}
             WHERE revlog.type < {REVLOG_RESCHED}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+            AND {revlog_id_range_sql(start_ms, end_ms)}
             {did_limit} {excluded_days_clause()}
             GROUP BY bin_idx
             ORDER BY bin_idx DESC
@@ -118,8 +119,7 @@ def fetch_history(
             FROM revlog
             {join_clause}
             WHERE revlog.type < {REVLOG_RESCHED}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+            AND {revlog_id_range_sql(start_ms, end_ms)}
             {did_limit} {excluded_days_clause()}
             GROUP BY bin_idx
             ORDER BY bin_idx DESC

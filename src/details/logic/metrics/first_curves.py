@@ -23,6 +23,7 @@ _DAY_MS = 86400000
 
 
 def _recall(t, s, decay):
+    decay = max(_EPS, float(decay or FSRS5_DEFAULT_DECAY))
     factor = 0.9 ** (-1.0 / decay) - 1.0
     return (1.0 + factor * t / s) ** (-decay)
 
@@ -99,7 +100,7 @@ def _decay(cids):
         for cid, d in mw.col.db.all(
                 f"SELECT id, json_extract(data, '$.decay') FROM cards WHERE id IN ({','.join('?' * len(part))}) "
                 f"AND json_valid(data)", *part):
-            if d is not None:
+            if d is not None and float(d) > 0:
                 found[int(cid)] = float(d)
     vals = [found.get(int(c), FSRS5_DEFAULT_DECAY) for c in cids]
     return sum(vals) / len(vals)

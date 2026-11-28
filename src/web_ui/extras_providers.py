@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Deep Dive Stats contributors
 """Data of the charts added on demand (charts.more_charts), as plain JSON."""
 
+from ..i18n import N_
+
 
 def _plain(v):
     from .providers import _plain as plain
@@ -416,8 +418,7 @@ def memory_history(wtype, deck, span, options=None):
         mode, dist=dist, p50=p50, p95=p95, one_month_days=31, all_fallback_days=30, invalid_fallback_days=1,
         minimum_days=1, positive_only=False,
     )
-    out["median"] = int(compute_fsrs_distribution_percentiles(
-        dist, percentiles=(0.50,), positive_only=False, default_value=0)["values"].get(0.50, 0))
+    out["median"] = int(found["values"].get(0.50, 0)) if found.get("total", 0) > 0 else 0
     out["filter_label"] = str(short[modes.index(mode)] if mode in modes else "")
     out["filter_labels"] = [str(x) for x in _long]
     out["filter_idx"] = idx
@@ -547,10 +548,10 @@ def _ret_range(code, deck, days=None):
     return s * 1000, e * 1000, ((2 * s - e) * 1000, s * 1000)
 
 
-# the period before, by the chart's period: its name in the stats (texts of the catalogs, translated where used)
+# the period before, by the chart's period: its name in the stats (translated where used, with tr_name)
 _BEFORE = {
-    "today": "Yesterday", "yesterday": "Day before", "week": "Week before", "two_weeks": "2 weeks before",
-    "month": "Month before", "three_months": "3 months before", "year": "Year before", None: "Period before",
+    "today": N_("Yesterday"), "yesterday": N_("Day before"), "week": N_("Week before"), "two_weeks": N_("2 weeks before"),
+    "month": N_("Month before"), "three_months": N_("3 months before"), "year": N_("Year before"), None: N_("Period before"),
 }
 
 
@@ -621,12 +622,13 @@ def todays_retention(deck, span, options=None):
     show_target = providers._setting("todays_retention", "show_target", True) is not False
     trace(f"RETENTION span={code} pinned={pinned} zoom={'%d days' % len(days) if days is not None else '-'} "
           f"range={start}..{end} passed={passed} failed={failed} before={before}")
+    _ctx = "pinned" if pinned else "details"
     return {
         "counts": {"pass": passed, "fail": failed},
         "order": ["pass", "fail"],
         "labels": {"pass": str(tr("Passed")), "fail": str(tr("Failed"))},
-        "colors": {"pass": str(get_color(cfg.config, Config.COLOR_GOOD, "details")),
-                   "fail": str(get_color(cfg.config, Config.COLOR_AGAIN, "details"))},
+        "colors": {"pass": str(get_color(cfg.config, Config.COLOR_GOOD, _ctx)),
+                   "fail": str(get_color(cfg.config, Config.COLOR_AGAIN, _ctx))},
         "center": {"key": "pass", "label": str(tr("Retention"))},
         "by_kind": by_kind, "card_type": choice, "range": [int(start), int(end)] if end > start else None,
         "before": before, "before_label": str(tr_name(before_name)),

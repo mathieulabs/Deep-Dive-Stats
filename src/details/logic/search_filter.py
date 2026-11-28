@@ -36,7 +36,8 @@ def _db_stamp():
             return None
         row = col.db.first("SELECT count(), max(id), total(mod) FROM cards")
         n_mod = col.db.scalar("SELECT total(mod) FROM notes")
-        return (id(col), tuple(row or ()), n_mod)
+        today = getattr(getattr(col, "sched", None), "today", None)
+        return (id(col), today, tuple(row or ()), n_mod)
     except Exception:
         return None
 
@@ -82,7 +83,7 @@ def resolve_search(query):
     return cids, None
 
 
-def cached_cids(query):
+def cached_cids(query, allow_stale=False):
     """Return cached `(cids_tuple, found)` for a query without invoking `find_cards`.
     Safe to call from any thread."""
     q = normalize_query(query)
@@ -94,7 +95,9 @@ def cached_cids(query):
             hit = _CACHE.get((q, stamp))
         if hit is not None:
             return hit, True
-    # Fallback: most recent entry for this query in the same collection
+        if not allow_stale:
+            return None, False
+    # Fallback when DB stamp is unavailable or background thread cannot call find_cards
     col_id = id(getattr(mw, "col", None))
     with _LOCK:
         for (cq, cstamp), cids in reversed(list(_CACHE.items())):
@@ -154,9 +157,10 @@ def search_scope(query, cids=None):
 
     resolved = cids
     if resolved is None:
-        resolved, found = cached_cids(q)
+        on_main = threading.current_thread() is threading.main_thread()
+        resolved, found = cached_cids(q, allow_stale=not on_main)
         if not found:
-            if threading.current_thread() is threading.main_thread():
+            if on_main:
                 resolved, err = resolve_search(q)
                 if err is not None:
                     resolved = ()

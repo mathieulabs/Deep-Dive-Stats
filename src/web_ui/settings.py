@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-from urllib.parse import quote
 
 from aqt import mw
 from aqt.qt import QColor, QDialog, QKeySequence, QTimer, QVBoxLayout, Qt
@@ -37,8 +36,7 @@ _NUM_ANIM = getattr(Config, "STAT_NUM_ANIM", "Stat_Num_Anim")
 _OPEN = []  # the window shown (find_open)
 
 
-def _url(addon, name):
-    return f"/_addons/{quote(addon)}/{_WEB_DIR}/{name}"
+from .web_host import asset_url as _url, web_i18n as _web_i18n
 
 
 def find_open():
@@ -74,7 +72,7 @@ def _general_keys():
         Config.CHART_TOTAL_LINE, Config.CHART_BAR_GRADIENT, Config.CHART_SHOW_GRID, Config.GLOBAL_ROW_HEIGHT,
         Config.TABLE_ZEBRA, Config.TOOLBAR_BUTTON_STYLE, Config.TOOLBAR_BUTTON_TEXT, Config.OPEN_SHORTCUT,
         Config.PINNED_POSITION_TOP, Config.PINNED_POSITION_TOP_DECK, Config.PINNED_CHARTS_COLLAPSIBLE,
-        Config.PINNED_CARD_LABELS, Config.PINNED_EMPTY_HINT, Config.PINNED_MARGIN_SIDE, Config.PINNED_MARGIN_TOP,
+        Config.PINNED_CARD_LABELS, Config.PINNED_EMPTY_HINT, Config.PINNED_SHOW_IN_OVERVIEW, Config.PINNED_MARGIN_SIDE, Config.PINNED_MARGIN_TOP,
         Config.PINNED_MARGIN_BOTTOM, Config.PINNED_SECTION_SPACING, Config.SHOW_FULL_DECK_NAME,
     ]
     fallback = {Config.LANGUAGE: "auto", Config.STATS_PRECISION: 2, Config.INTERACTION_MODE: "auto", Config.ANIMATION_SCOPE: "all",
@@ -220,14 +218,9 @@ class WebSettingsDialog(QDialog):
 
     def _init(self):
         from ..config import is_dev_build
-        from ..i18n import web_catalog
 
-        try:
-            i18n = web_catalog()
-        except Exception:
-            i18n = {}
         out = self._state()
-        out.update({"theme": self._page_theme(), "i18n": i18n, "decks": {"decks": _deck_tree(), "excluded": self._excluded,
+        out.update({"theme": self._page_theme(), "i18n": _web_i18n(), "decks": {"decks": _deck_tree(), "excluded": self._excluded,
                     "colors": self._colors, "dates": self._dates}, "start": self._start_tab or "",
                     "dev": is_dev_build(), "K": self._key_names()})
         return out
@@ -432,11 +425,12 @@ class WebSettingsDialog(QDialog):
             return {**COLOR_DEFAULTS, **entry["data_colors"]}
         return ThemePalettes.get_preset_data_colors(key)
 
-    def _data_current(self, key, pinned):
+    def _data_current(self, key, pinned, baseline=None):
         from ..const.theme.color_resolver import get_color
 
         conf = self.addon_config.config
-        base = self._data_baseline(pinned).get(key, COLOR_DEFAULTS.get(key, "#888888"))
+        base_map = baseline if baseline is not None else self._data_baseline(pinned)
+        base = base_map.get(key, COLOR_DEFAULTS.get(key, "#888888"))
         if pinned:
             return str(get_color(conf, key, "pinned"))
         v = conf.get(key, base)
@@ -448,7 +442,7 @@ class WebSettingsDialog(QDialog):
         for title, rows in self._data_groups():
             items = []
             for key, label in rows:
-                cur = self._data_current(key, pinned)
+                cur = self._data_current(key, pinned, baseline=base)
                 b = str(base.get(key, "") or "")
                 items.append({"key": key, "label": label, "hex": cur, "changed": bool(b) and cur.lower() != b.lower()})
             out.append({"title": title, "rows": items})
@@ -520,21 +514,10 @@ class WebSettingsDialog(QDialog):
             self._host_call("update_dashboard_visibility")
         elif key == C.ADAPTIVE_CHART_BINNING:
             keep(key, value)
-            self._refresh_binning_live()
         elif key == C.CHART_BINNING_SCALE:
             conf[key] = max(50, min(200, value))
             self._bin_timer.start()
-        elif key == C.DETAILS_TABLE_SHOW:
-            try:
-                ac.write_config_vals({key: value})
-            except Exception:
-                log_swallowed()
-        elif key == C.DETAILS_TABLE_DRAWER_AUTO_CLOSE:
-            try:
-                ac.write_config_vals({key: value})
-            except Exception:
-                log_swallowed()
-        elif key == C.DETAILS_TABLE_DRAWER_SHORTCUT:
+        elif key in (C.DETAILS_TABLE_SHOW, C.DETAILS_TABLE_DRAWER_AUTO_CLOSE, C.DETAILS_TABLE_DRAWER_SHORTCUT):
             try:
                 ac.write_config_vals({key: value})
             except Exception:
@@ -544,11 +527,9 @@ class WebSettingsDialog(QDialog):
             keep(key, value)
         elif key in (C.CHART_LINE_OPACITY, C.CHART_TOTAL_LINE, C.CHART_BAR_GRADIENT, C.CHART_SHOW_GRID):
             self._repaint_charts()
-        elif key == C.TABLE_ZEBRA:
-            pass
         elif key == C.TOOLBAR_BUTTON_STYLE:
             conf[C.SHOW_TOP_TOOLBAR_BUTTON] = value != C.TOOLBAR_STYLE_NONE
-        elif key in (C.PINNED_POSITION_TOP, C.PINNED_POSITION_TOP_DECK):
+        elif key in (C.PINNED_POSITION_TOP, C.PINNED_POSITION_TOP_DECK, C.PINNED_SHOW_IN_OVERVIEW):
             self.save_global_config(key, value)
         elif key == C.PINNED_CHARTS_COLLAPSIBLE:
             keep(key, value)
@@ -578,23 +559,9 @@ class WebSettingsDialog(QDialog):
 
     def _repaint_charts(self):
         try:
-            from ..details.widgets.chart_utils import drawing as _drawing
-
-            _drawing._STYLE_CACHE[0] = 0.0
-        except Exception:
-            log_swallowed()
-        try:
             from .live_preview import chart_style_changed
 
             chart_style_changed(self.addon_config.config)
-        except Exception:
-            log_swallowed()
-
-    def _refresh_binning_live(self):
-        try:
-            from ..details.ui.config.shared.binning_live_refresh import refresh_binning_live
-
-            refresh_binning_live(self)
         except Exception:
             log_swallowed()
 
@@ -604,7 +571,6 @@ class WebSettingsDialog(QDialog):
             self.addon_config.write_config_vals({Config.CHART_BINNING_SCALE: conf.get(Config.CHART_BINNING_SCALE, 100)})
         except Exception:
             log_swallowed()
-        self._refresh_binning_live()
 
     def save_global_config(self, key, value):
         """A setting that the pinned widgets show live (as the Qt dialog's save_global_config)."""
@@ -642,6 +608,16 @@ class WebSettingsDialog(QDialog):
                     set_tab_field(tabs, int(index), "end_date", "")
             else:
                 set_tab_field(tabs, int(index), key, value)
+                if key == "custom_type" and value == "absolute":
+                    from datetime import datetime
+
+                    idx = int(index)
+                    if 0 <= idx < len(tabs):
+                        iso_today = datetime.now().strftime("%Y-%m-%d")
+                        if not tabs[idx].get("start_date"):
+                            set_tab_field(tabs, idx, "start_date", iso_today)
+                        if not tabs[idx].get("to_today") and not tabs[idx].get("end_date"):
+                            set_tab_field(tabs, idx, "end_date", iso_today)
         elif action == "add":
             append_new_tab(tabs)
         elif action == "remove":
@@ -1093,19 +1069,45 @@ class WebSettingsDialog(QDialog):
         self._cancel_restored = True
         self.accept()
 
+    def _stop_timers(self):
+        for attr in ("_bd_timer", "_bin_timer", "_anki_theme_tm"):
+            tm = getattr(self, attr, None)
+            if tm is not None:
+                try:
+                    tm.stop()
+                except Exception:
+                    pass
+
     def _restore(self):
         """Cancel: the config as it was when Settings opened, and the open windows shown from it again."""
         if self._cancel_restored:
             return
         self._cancel_restored = True
+        self._stop_timers()
         conf = self.addon_config.config
+        deck_colors_changed = conf.get(Config.DECK_COLORS) != self._initial_config.get(Config.DECK_COLORS)
+        empty_hint_changed = conf.get(Config.PINNED_EMPTY_HINT) != self._initial_config.get(Config.PINNED_EMPTY_HINT)
         conf.clear()
         conf.update(copy.deepcopy(self._initial_config))
         self.tabs_data = copy.deepcopy(self._initial_tabs)
         try:
             self.addon_config.write_config()
+            from ..config import _live_managers
+
+            for manager in _live_managers():
+                if manager is not self.addon_config and getattr(manager, "_config_path", None) == getattr(self.addon_config, "_config_path", None):
+                    manager.config.clear()
+                    manager.config.update(copy.deepcopy(self._initial_config))
         except Exception:
             log_swallowed()
+        if empty_hint_changed:
+            try:
+                from ..details.widgets.pinned.main_menu.manager import MainMenuWidgetManager
+
+                if MainMenuWidgetManager.instance_exists():
+                    MainMenuWidgetManager.instance().refresh()
+            except Exception:
+                log_swallowed()
         try:
             from ..config import set_pinned_widgets_disabled
 
@@ -1116,8 +1118,13 @@ class WebSettingsDialog(QDialog):
         self._refresh_live_data_colors(source="settings_cancel_restore", emit_theme_runtime=False)
         self._host_call("update_dashboard_visibility")
         self._host_call("refresh_styles")
-        self._refresh_binning_live()
         self._repaint_charts()
+        if deck_colors_changed:
+            try:
+                if self.parent_dialog is not None and hasattr(self.parent_dialog, "bridge"):
+                    self.parent_dialog.bridge.push("table_reload")
+            except Exception:
+                log_swallowed()
         try:
             from ..details.ui.theme.backdrop import refresh_backdrop_settings
 
@@ -1132,6 +1139,7 @@ class WebSettingsDialog(QDialog):
     def done(self, result):
         from ..config import set_live_config_override
 
+        self._stop_timers()
         set_live_config_override(None)
         try:
             from aqt import gui_hooks

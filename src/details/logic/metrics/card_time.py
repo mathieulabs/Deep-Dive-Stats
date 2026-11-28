@@ -6,47 +6,36 @@ The times of the whole collection are read once (one grouped query of the review
 then kept: after new reviews only the cards answered since are summed again, as for Learning
 Steps per Card (logic.metrics.learning_steps). A deck is a filter on the cards."""
 
-import threading
-
 from aqt import mw
 
-_LOCK = threading.Lock()
-# {"col": id(col), "max_id", "count", "by_card": {cid: ms}}
-_STATE = {}
+from .revlog_stamp import RevlogIncrementalCache
 
 MAX_SECONDS = 3600  # cards of an hour or more in the last bar
 
 _QUERY = "SELECT cid, SUM(time) FROM revlog {where} GROUP BY cid"
 
 
-def _all_times():
-    from .revlog_stamp import revlog_stamp
-    max_id, count = revlog_stamp()  # (kept: one read of the history for all the charts)
-    max_id, count = int(max_id or 0), int(count or 0)
-    with _LOCK:
-        st = dict(_STATE)
-    same_col = st.get("col") == id(mw.col)
-    if same_col and st.get("max_id") == max_id and st.get("count") == count:
-        return st["by_card"]
-    by_card = None
-    if same_col and st.get("max_id") and count >= st.get("count", 0):
-        new_rows = mw.col.db.scalar("SELECT count() FROM revlog WHERE id > ?", st["max_id"])
-        if int(new_rows or 0) == count - st["count"]:
-            # Only new reviews: the cards answered since are summed again.
-            from ....utils import sql_id_list
+def _full_read():
+    return {int(cid): int(ms or 0) for cid, ms in mw.col.db.all(_QUERY.format(where=""))}
 
-            by_card = dict(st["by_card"])
-            cids = [int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", st["max_id"])]
-            for i in range(0, len(cids), 500):
-                chunk = cids[i:i + 500]
-                for cid, ms in mw.col.db.all(_QUERY.format(where=f"WHERE cid IN {sql_id_list(chunk)}")):
-                    by_card[int(cid)] = int(ms or 0)
-    if by_card is None:
-        by_card = {int(cid): int(ms or 0) for cid, ms in mw.col.db.all(_QUERY.format(where=""))}
-    with _LOCK:
-        _STATE.clear()
-        _STATE.update({"col": id(mw.col), "max_id": max_id, "count": count, "by_card": by_card})
+
+def _delta_update(prev, last_max_id):
+    from ....utils import sql_id_list
+
+    by_card = dict(prev)
+    cids = [int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", last_max_id)]
+    for i in range(0, len(cids), 500):
+        chunk = cids[i:i + 500]
+        for cid, ms in mw.col.db.all(_QUERY.format(where=f"WHERE cid IN {sql_id_list(chunk)}")):
+            by_card[int(cid)] = int(ms or 0)
     return by_card
+
+
+_CACHE = RevlogIncrementalCache(_full_read, _delta_update)
+
+
+def _all_times():
+    return _CACHE.get()
 
 
 def time_distribution(addon_config, deck_id=None, where=""):

@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta
 
 from aqt import mw
 
-from .config import ConfigManager
 from .const import DEFAULT_ROLLOVER_HOUR, Config
 from .i18n import N_, tr_name, unit_sep
 
@@ -113,17 +112,29 @@ def logical_day_number(ms: int) -> int:
     return (day - _EPOCH_DAY).days
 
 
-def day_end_with_rollover(date: datetime = None):
-    """End of the logical day for a date, shifted by the rollover hour."""
-    if date is None:
-        date = datetime.today()
-    offset = rollover_hour()
-    if date.hour < offset:
-        date = date - timedelta(days=1)
-    return date.replace(hour=23, minute=59, second=59) + timedelta(hours=offset)
-
-
 _HOME_DECK = "(CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END)"
+
+
+def home_deck_sql(alias="cards"):
+    """SQL expression for a card's home deck id (original deck when in a filtered deck)."""
+    return f"(CASE WHEN {alias}.odid > 0 THEN {alias}.odid ELSE {alias}.did END)"
+
+
+def revlog_ms_sql(col="revlog.id"):
+    """SQL expression normalizing revlog.id (epoch ms or legacy epoch s) to epoch ms."""
+    return f"(CASE WHEN {col} > 1000000000000 THEN {col} ELSE {col} * 1000 END)"
+
+
+def mix_hex(a, b, k=0.5):
+    """Blend two #rrggbb hex colors by factor k in [0, 1]."""
+    try:
+        ra, rb = int(a.lstrip("#")[:6], 16), int(b.lstrip("#")[:6], 16)
+    except (ValueError, AttributeError):
+        return b
+    return "#%02x%02x%02x" % tuple(
+        int(round(((ra >> s) & 255) + (((rb >> s) & 255) - ((ra >> s) & 255)) * k))
+        for s in (16, 8, 0)
+    )
 
 
 def split_excluded(excluded):
@@ -165,7 +176,9 @@ def excluded_decks_clause(excluded_dids: list = None):
     """
     if not excluded_dids:
         return ''
-    conf = ConfigManager(mw).config
+    from .config import read_config_dict
+
+    conf = read_config_dict()
     if conf.get(Config.BROWSER_LIFETIME_STATS, False) and mw.state != 'overview':
         return ''
     excluded_ids, deleted_excluded = split_excluded(excluded_dids)
@@ -228,7 +241,9 @@ def excluded_day_rules():
     rollover hour. Bad entries are ignored.
     """
     try:
-        raw = ConfigManager(mw).config.get(Config.EXCLUDED_DATES, []) or []
+        from .config import read_config_dict
+
+        raw = read_config_dict().get(Config.EXCLUDED_DATES, []) or []
     except Exception:
         return []
     off_h = rollover_hour()
@@ -258,6 +273,16 @@ def excluded_day_rules():
 def excluded_days_need_cards():
     """True when a rule is limited to decks, so the query must join `cards`."""
     return any(r[2] for r in excluded_day_rules())
+
+
+def revlog_id_range_sql(start_ms, end_ms, col="revlog.id"):
+    """Indexed SQLite range predicate equivalent to:
+    (CASE WHEN col > 1000000000000 THEN col ELSE col * 1000 END) >= start_ms AND < end_ms."""
+    s, e = int(start_ms), int(end_ms)
+    ms_lo = max(1000000000001, s)
+    sec_lo = (s + 999) // 1000
+    sec_hi = min(1000000000001, (e + 999) // 1000)
+    return f"(({col} >= {ms_lo} AND {col} < {e}) OR ({col} >= {sec_lo} AND {col} < {sec_hi}))"
 
 
 def excluded_days_clause(column="revlog.id"):

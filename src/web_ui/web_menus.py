@@ -18,7 +18,7 @@ from aqt.qt import QTimer
 from ..const import Period
 from ..const.config import Config
 from ..details.logic.logger import log_error, log_swallowed, log_warn
-from ..i18n import N_, tr, tr_name
+from ..i18n import tr, tr_name
 
 _m = {"acts": {}, "parent": {}, "items": [], "wid": None, "build": None, "own": False}
 
@@ -149,15 +149,38 @@ def _open_details(m, d):
         log_swallowed()
 
 
-def _view(m, d):
-    from ..details.logic.widget_registry import WidgetRegistry
-    from ..details.widgets.pinned import PinnedViewSelectorDialog
-    from . import pinned as P
+MAIN_MENU_VIEW = "main_menu"  # in a widget's view_dids: shown on the deck list
 
-    dialog = PinnedViewSelectorDialog(d.get("view_dids", None), parent=P._proxy(d))
-    if dialog.exec():
-        WidgetRegistry.update_setting(d["id"], "view_dids", dialog.selected_values)
+
+def _view(m, d):
+    """Where the widget shows (the deck list, decks' overviews): a list of check boxes in the page."""
+    from ..details.logic.widget_registry import WidgetRegistry
+    from . import pinned as P
+    from .deck_picker import deck_tree
+
+    cur = d.get("view_dids", None)
+    items = [{"key": str(x["id"]), "label": x["name"], "path": x["path"], "depth": x["depth"],
+              "filtered": x["filtered"]} for x in deck_tree()]
+    payload = {"title": tr("Select View"), "intro": tr("Choose where this pinned graph is visible."),
+               "special": [{"key": MAIN_MENU_VIEW, "label": tr("Main menu")}], "items": items,
+               "all": cur is None, "on": [str(v) for v in (cur or [])]}
+
+    def answer(keys):
+        if keys is None:
+            return
+        out = []
+        for k in keys:
+            if k == MAIN_MENU_VIEW:
+                out.append(MAIN_MENU_VIEW)
+                continue
+            try:
+                out.append(int(k))
+            except (TypeError, ValueError):
+                pass
+        WidgetRegistry.update_setting(d["id"], "view_dids", out)
         m.refresh()
+
+    P.ask_page("list", payload, answer)
 
 
 def _zoom_link(wid, on, all_ids=None):
@@ -175,20 +198,9 @@ def _zoom_link(wid, on, all_ids=None):
 # ---- the period list ----------------------------------------------------------------------------------------------
 def _spans(m):
     """[(label, value, days)]: the user's time spans (Settings > Time Span), each period once."""
-    from ..details.logic.tabs import get_tabs_config
+    from .web_host import deduped_time_spans
 
-    out, seen = [], set()
-    for tab in get_tabs_config(m._config_manager):
-        r = tab.get("range")
-        if r is None:
-            continue
-        days = tab.get("days") if r == Period.CUSTOM else None
-        if r != Period.CUSTOM:
-            if r in seen:
-                continue
-            seen.add(r)
-        out.append((tr_name(tab.get("title") or N_("Stats")), int(r), days))
-    return out
+    return deduped_time_spans(m._config_manager)
 
 
 def _fill_spans(mn, m, d, into):
@@ -260,9 +272,95 @@ def _hidden_parts(mn, m, d, choices, key, title, into):
         mn.check(tr_name(label), shown, toggle, into=sub, disabled=shown and len(choices) - len(hidden) <= 1)
 
 
+def upcoming_due_prompt(current_spec=None, mode="dates"):
+    """The page dialog that asks the Upcoming Due card's custom range (dialogs.js): ("int", {...}) for a number of
+    days, ("dates", {...}) for a date range, filled with the current range."""
+    from datetime import date, timedelta
+    from ..details.logic.data.core.streaks import logical_today
+    from ..details.logic.stat_cards import normalize_upcoming_due_range
+
+    norm = normalize_upcoming_due_range(current_spec)
+    if mode == "days":
+        cur = norm["days"] if norm["mode"] == "days" else 7
+        return "int", {"title": tr("Custom Days"), "label": tr("Number of future days (starting tomorrow):"),
+                       "value": int(cur), "min": 1, "max": 3650}
+    lt = logical_today()
+    if norm["mode"] == "dates":
+        ds, de = date.fromisoformat(norm["start"]), date.fromisoformat(norm["end"])
+    else:
+        ds, de = lt + timedelta(days=1), lt + timedelta(days=max(1, int(norm.get("days", 7))))
+    return "dates", {"title": tr("Custom Date Range"), "start": ds.isoformat(), "end": de.isoformat(),
+                     "startLabel": tr("Start Date:"), "endLabel": tr("End Date:")}
+
+
+def upcoming_due_answer(mode, value):
+    """The range from the page dialog's answer (None when cancelled)."""
+    from ..details.logic.stat_cards import normalize_upcoming_due_range
+
+    if value is None:
+        return None
+    if mode == "days":
+        try:
+            return {"mode": "days", "days": max(1, min(3650, int(value)))}
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(value, dict) or not value.get("start") or not value.get("end"):
+        return None
+    return normalize_upcoming_due_range({"mode": "dates", "start": str(value["start"]), "end": str(value["end"])})
+
+
 def _stat_card(mn, m, d, cfg):
-    from ..details.logic.stat_cards import active_day_twin
+    from ..details.logic.stat_cards import (
+        DECIMAL_STAT_KEYS,
+        active_day_twin,
+        normalize_stat_precision,
+        normalize_upcoming_due_range,
+    )
     from ..details.logic.widget_registry import WidgetRegistry
+
+    if d.get("stat_key") == Config.DASH_SHOW_DUE_TODAY:
+        def _toggle_backlog(on):
+            WidgetRegistry.update_setting(d["id"], "include_backlog", bool(on))
+            m.refresh(clear_cache=False)
+
+        mn.check(tr("Include Backlog"), bool(d.get("include_backlog", False)), _toggle_backlog)
+
+    if d.get("stat_key") == Config.DASH_SHOW_UPCOMING_DUE:
+        cur_fr = normalize_upcoming_due_range(d.get("future_range"))
+
+        def _set_fr(spec):
+            WidgetRegistry.update_setting(d["id"], "future_range", normalize_upcoming_due_range(spec))
+            m.refresh(clear_cache=False)
+
+        def _pick_fr(mode):
+            from . import pinned as P
+
+            kind, payload = upcoming_due_prompt(cur_fr, mode=mode)
+
+            def answer(value):
+                picked = upcoming_due_answer(mode, value)
+                if picked is not None:
+                    _set_fr(picked)
+
+            P.ask_page(kind, payload, answer)
+
+        sub_fr = mn.sub(tr("Future Range"), icon="calendar")
+        cur_n = "all" if cur_fr["mode"] == "all" else (cur_fr["days"] if cur_fr["mode"] == "days" else None)
+        mn.radio(
+            (
+                (1, tr("Tomorrow")),
+                (7, tr("Next 7 Days")),
+                (14, tr("Next 14 Days")),
+                (30, tr("Next 30 Days")),
+                ("all", tr("All Future")),
+            ),
+            cur_n,
+            lambda n: _set_fr({"mode": "all"} if n == "all" else {"mode": "days", "days": n}),
+            sub_fr,
+        )
+        mn.sep(sub_fr)
+        mn.act(tr("Custom Days..."), lambda: _pick_fr("days"), into=sub_fr)
+        mn.act(tr("Custom Date Range..."), lambda: _pick_fr("dates"), into=sub_fr)
 
     twin = active_day_twin(d.get("stat_key"))
     if twin:
@@ -274,6 +372,28 @@ def _stat_card(mn, m, d, cfg):
             m.refresh(clear_cache=False)
 
         mn.check(tr("Active days only"), twin[1], swap)
+
+    if d.get("stat_key") in DECIMAL_STAT_KEYS:
+        cur_p = normalize_stat_precision(d.get("decimal_precision"))
+
+        def _set_prec(val):
+            WidgetRegistry.update_setting(d["id"], "decimal_precision", normalize_stat_precision(val))
+            m.refresh(clear_cache=False)
+
+        sub_p = mn.sub(tr("Decimal Precision"))
+        mn.radio(
+            (
+                ("default", tr("Default")),
+                (0, "0"),
+                (1, "1"),
+                (2, "2"),
+                (3, "3"),
+                (4, "4"),
+            ),
+            "default" if cur_p is None else cur_p,
+            lambda v: _set_prec(None if v == "default" else v),
+            sub_p,
+        )
 
     def global_(key):
         def put(v):
@@ -466,12 +586,14 @@ def _chart(mn, m, d):
             now = int(d.get("min_reviews", 0) or 0)
 
             def ask_min():
-                from ..details.ui.shared.number_dialog import ask_number
+                from . import pinned as P
 
-                value = ask_number(tr("Min Reviews"), tr("Hide points with fewer reviews than this (0 = show all):"), now,
-                                   parent=mw)
-                if value is not None:
-                    m._update_setting(wid, "min_reviews", value)
+                def answer(value):
+                    if value is not None:
+                        m._update_setting(wid, "min_reviews", int(value))
+
+                P.ask_page("int", {"title": tr("Min Reviews"), "value": now, "min": 0, "max": 100000,
+                                   "label": tr("Hide points with fewer reviews than this (0 = show all):")}, answer)
 
             mn.act(tr("Min Reviews per Point: {value}...", value=now if now else tr("Off")), ask_min)
     if wtype == "activity":
@@ -495,28 +617,34 @@ def _save_as(d):
 
     wid = d.get("id")
     now = next((w for w in WidgetRegistry.get_all() if w.get("id") == wid), None) or d
-    _ask_and_save(now, mw)
+    from . import pinned as P
+
+    _ask_and_save(now, P.ask_page)
 
 
-def _ask_and_save(defn, parent):
-    """defn saved under the name asked (its title or its chart's name offered), told in a tooltip."""
+def _ask_and_save(defn, ask, parent=None):
+    """defn saved under the name asked in the page (ask: pinned.ask_page or a window's bridge.ask; its title or its
+    chart's name offered), told in a tooltip."""
     from aqt.utils import tooltip
 
     from ..details.logic import saved_widgets
-    from ..details.ui.shared.number_dialog import ask_text
     from . import pinned as P
 
     try:
         offered = P._title(defn) or tr("Text Widget")
     except Exception:
         offered = tr("Text Widget") if defn.get("type") == "text_label" else str(defn.get("type") or "")
-    name = ask_text(tr("Save Widget"), tr("Its name in Add Widget:"), offered, ok_text=tr("Save"),
-                    parent=parent)
-    if not name:
-        return False
-    _sid, replaced = saved_widgets.save(defn, name)
-    tooltip(tr("Saved widget replaced: {name}", name=name) if replaced
-            else tr("Saved in Add Widget: {name}", name=name), parent=parent)
+
+    def answer(name):
+        name = str(name or "").strip()
+        if not name:
+            return
+        _sid, replaced = saved_widgets.save(defn, name)
+        tooltip(tr("Saved widget replaced: {name}", name=name) if replaced
+                else tr("Saved in Add Widget: {name}", name=name), parent=parent or mw)
+
+    ask("text", {"title": tr("Save Widget"), "label": tr("Its name in Add Widget:"), "value": offered,
+                 "ok": tr("Save")}, answer)
     return True
 
 
@@ -541,10 +669,26 @@ def deep_dive_def(kind, wtype=None, key=None, label=None, wid=None, span=-1):
         t = providers.text_widgets().get(str(wid or ""))
         return None if t is None else {"type": "text_label", "label": "", "template": t.get("template") or ""}
     if kind == "stat":
-        from ..details.logic.stat_cards import stat_card_label_to_save
+        from ..details.logic.stat_cards import (
+            normalize_stat_precision,
+            normalize_upcoming_due_range,
+            stat_card_label_to_save,
+        )
 
-        return {"type": "stat_card", "label": stat_card_label_to_save(str(key), str(label or key)),
-                "stat_key": str(key), "time_span": int(span)}
+        conf = _addon_config().config
+        skey = str(key)
+        cur_fr = (normalize_upcoming_due_range(conf.get(Config.UPCOMING_DUE_RANGE))
+                  if skey == Config.DASH_SHOW_UPCOMING_DUE else None)
+        out = {"type": "stat_card", "label": stat_card_label_to_save(skey, str(label or key), future_range=cur_fr),
+               "stat_key": skey, "time_span": int(span)}
+        if cur_fr is not None:
+            out["future_range"] = cur_fr
+        if skey == Config.DASH_SHOW_DUE_TODAY and conf.get(Config.DUE_TODAY_INCLUDE_BACKLOG, False):
+            out["include_backlog"] = True
+        p = normalize_stat_precision((conf.get(Config.DASH_STAT_PRECISIONS) or {}).get(skey))
+        if p is not None:
+            out["decimal_precision"] = p
+        return out
     from ..details.logic.pinning import pin_info
 
     info = pin_info(str(wtype or ""))
@@ -566,15 +710,16 @@ def deep_dive_def(kind, wtype=None, key=None, label=None, wid=None, span=-1):
     return out
 
 
-def save_from_deep_dive(parent=None, **what):
-    """Deep Dive's Save Widget As...: its chart, stat card or text saved by name, as the main screen's are."""
+def save_from_deep_dive(parent=None, ask=None, **what):
+    """Deep Dive's Save Widget As...: its chart, stat card or text saved by name, as the main screen's are (the name
+    asked in the window's page: ask, its bridge.ask)."""
     defn = deep_dive_def(**what)
     if defn is None:
         from aqt.utils import tooltip
 
         tooltip(tr("This widget cannot be saved"), parent=parent or mw)
         return False
-    return _ask_and_save(defn, parent or mw)
+    return _ask_and_save(defn, ask, parent or mw)
 
 
 def context_menu(d):
@@ -582,7 +727,7 @@ def context_menu(d):
     from ..details.widgets.charts.more_charts import TYPES as MORE_TYPES
     from ..details.widgets.common.chart_help import help_text
     from ..details.widgets.pinned.main_menu.ui.add_here import open_gallery_at
-    from ..details.widgets.pinned.main_menu.ui.card_chips import choose_decks, has_time_span
+    from ..details.widgets.pinned.main_menu.ui.card_chips import has_time_span
     from . import pinned as P
 
     m = _manager()
@@ -624,7 +769,7 @@ def context_menu(d):
                 mn.act(tr("Disconnect all charts' zoom"), lambda: _zoom_link(wid, False, ids))
             if len(ids) > len(linked):
                 mn.act(tr("Reconnect all charts' zoom"), lambda: _zoom_link(wid, True, ids))
-    mn.act(tr("Select Decks..."), lambda: choose_decks(m, P._proxy(d), d), icon="layers")
+    mn.act(tr("Select Decks..."), lambda: P._choose_decks(wid), icon="layers")
     mn.act(tr("View..."), lambda: _view(m, d), icon="eye")
 
     if wtype == "stat_card":
@@ -776,7 +921,9 @@ def _again(key, on):
     same_shape = ([it[0] for it in old_flat] == [it[0] for it in new_flat]
                   and [bool(it[3]) for it in old_flat] == [bool(it[3]) for it in new_flat])
     _m.update(acts=mn.acts, parent=mn.parent, items=mn.items)
-    if same_shape and (radio or _ticks(mn.items) == shown):
+    new_ticks = _ticks(mn.items)
+    same_disabled = {k: d for k, (_c, d) in new_ticks.items()} == {k: d for k, (_c, d) in shown.items()}
+    if same_shape and same_disabled and (radio or new_ticks == shown):
         return
     _push({"items": _clean(mn.own if _m["own"] else mn.items), "open": mn.parent.get(key)})
 

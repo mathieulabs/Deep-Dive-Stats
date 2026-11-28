@@ -25,9 +25,6 @@ for _field, _dd_key, _dash_key in STAT_VALUE_FIELD_BINDINGS:
 
 AVAILABLE_VARS: tuple = tuple(field for field, *_ in STAT_VALUE_FIELD_BINDINGS)
 
-
-DECK_OVERRIDE_SYMBOL = "@"
-
 # A trailing "~" marks a variable whose changes do not fade the text: {reviews~}.
 _TEMPLATE_RE = re.compile(
     r"\{(?P<var>\w+)(?::(?P<span>[^@}|]+?))?(?:@(?P<deck>[^}|]+?))?(?:\|(?P<unit>[^}]+?))?(?P<static>~)?\}"
@@ -36,13 +33,19 @@ _TEMPLATE_RE = re.compile(
 # Time unit override: {total_time|min} (see time_units.py).
 
 
+_ESCAPED_HTML_RE = re.compile(
+    r"&lt;/?(?:p|div|span|b|strong|i|em|u|s|br|h[1-6]|ul|ol|li|font|code|sub|sup)\b",
+    re.IGNORECASE,
+)
+
+
 def _normalize_template_markup(template):
     text = str(template or "")
     if not text:
         return ""
 
     # Only unescape legacy double-escaped HTML templates (no real '<' tags yet), so literal '&lt;'/'&gt;' in user text stays escaped.
-    normalized = (html.unescape(text) if ("<" not in text and "&lt;" in text and "&gt;" in text) else text).strip()
+    normalized = (html.unescape(text) if ("<" not in text and _ESCAPED_HTML_RE.search(text)) else text).strip()
     if not normalized.startswith("<") and "</p>" in normalized:
         first_close = normalized.find("</p>")
         prefix = normalized[:first_close]
@@ -166,7 +169,7 @@ def _resolve_span_spec(
     default_start_date_str="",
     default_end_date_str="",
 ):
-    token = str(span_token or "").strip()
+    token = html.unescape(str(span_token or "")).strip()
     if not token:
         return (
             int(default_span),
@@ -192,7 +195,7 @@ _UNKNOWN_DECK = object()  # an @deck token that matches no deck ("all" resolves 
 
 
 def _resolve_deck_token(deck_token, default_deck_id):
-    token = str(deck_token or "").strip()
+    token = html.unescape(str(deck_token or "")).strip()
     if not token:
         return default_deck_id
 
@@ -314,7 +317,12 @@ def _build_runtime_payload(
             value = str(values[var]) if var in values else m.group(0)
             if m.group("unit") and var in values:
                 _raw = raw_maps.get((resolved_deck, span, days, custom_type, start_date_str, end_date_str), {})
-                _conv = _apply_time_unit(var, m.group("unit"), _raw, int(cfg.config.get(Config.STATS_PRECISION, 2)))
+                _conv = _apply_time_unit(
+                    var,
+                    html.unescape(str(m.group("unit") or "")),
+                    _raw,
+                    int(_config_dict(cfg).get(Config.STATS_PRECISION, 2)),
+                )
                 if _conv is not None:
                     value = _conv
             if var == "avg_time" and value == "N/A":
@@ -432,42 +440,3 @@ def shown_template(template):
     if template == TEXT_WIDGET_DEFAULT_TEMPLATE:
         return template.replace(TEXT_WIDGET_DEFAULT_SENTENCE, tr_name(TEXT_WIDGET_DEFAULT_SENTENCE))
     return template
-
-
-def _update_text_label(label, widget_def, deck_id, cache=None, fail_if_not_cached=False, cfg=None):
-    if cfg is None:
-        cfg = _addon_config()
-
-    template = shown_template(widget_def.get("template", ""))
-    span = widget_def.get("time_span", Period.TOTAL)
-    days = widget_def.get("custom_days", 7)
-    custom_type = widget_def.get("custom_type", "relative")
-    start_date_str = widget_def.get("start_date", "")
-    end_date_str = widget_def.get("end_date", "")
-
-    payload = _build_runtime_payload(
-        template,
-        deck_id,
-        span,
-        days,
-        cache=cache,
-        fail_if_not_cached=fail_if_not_cached,
-        cfg=cfg,
-        default_custom_type=custom_type,
-        default_start_date_str=start_date_str,
-        default_end_date_str=end_date_str,
-    )
-    if payload is None:
-        return False
-
-    text = payload.get("resolved", "")
-
-    if hasattr(label, "setResolvedPayload"):
-        label.setResolvedPayload(payload, animate=False)
-        label.updateGeometry()
-        return True
-    if hasattr(label, "setText"):
-        label.setText(text or " ")
-        label.updateGeometry()
-        return True
-    return False

@@ -41,6 +41,7 @@ COLUMNS = (
     ("cards_suspended", N_("Suspended Cards"), "cards", None),
     ("cards_buried", N_("Buried Cards"), "cards", None),
     ("due_today", N_("Due Today"), "schedule", None),
+    ("due_tomorrow", N_("Due Tomorrow"), "schedule", None),
     ("backlog", N_("Backlog"), "schedule", None),
     ("forecast", N_("Forecast"), "schedule", "show_forecast"),
     ("avg_retrievability", N_("Avg Retrievability"), "schedule", None),
@@ -60,7 +61,7 @@ _FLAG_DEFAULTS = {"show_streak": False}
 HISTORY_KEYS = frozenset({"reviews_per_day", "time_per_day", "reviews_per_active_day", "time_per_active_day", "best_day",
                           "days_learned"})
 STATE_KEYS = frozenset({"cards_total", "cards_new", "cards_learning", "cards_young", "cards_mature", "cards_suspended",
-                        "cards_buried", "due_today", "backlog", "avg_retrievability", "avg_stability"})
+                        "cards_buried", "due_today", "due_tomorrow", "backlog", "avg_retrievability", "avg_stability"})
 
 
 def _first_span(conf):

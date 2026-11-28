@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+from .....const.charts import CORE_CHART_DEFAULT_LABELS, CORE_CHART_TYPES
 from ....logic.stat_cards import STAT_CARD_INFO_MAP, get_stat_card_default_title
 from .....i18n import tr, N_, tr_name
 
@@ -16,43 +17,15 @@ def resolve_widget_type(dialog) -> str:
     raw_id = str((dialog.widget_def or {}).get("id", "") or "").strip().lower()
     if raw_id.endswith("_g"):
         raw_id = raw_id[:-2]
-    if raw_id:
-        known = {
-            "activity",
-            "retention",
-            "heatmap",
-            "added",
-            "distribution",
-            "card_counts",
-            "hourly",
-            "future_due",
-            "review_intervals",
-            "stability",
-            "difficulty",
-            "retrievability",
-            "stat_card",
-        }
-        known.add("text_label")
-        if raw_id in known:
-            return raw_id
+    if raw_id and (raw_id in CORE_CHART_TYPES or raw_id in ("stat_card", "text_label")):
+        return raw_id
 
     return wtype or "widget"
 
 
 # Default name of each widget type, stored in English and shown with tr_name().
 DEFAULT_LABELS = {
-    "activity": N_("Activity"),
-    "retention": N_("Retention"),
-    "heatmap": N_("Heatmap"),
-    "added": N_("Added"),
-    "distribution": N_("Answer Buttons"),
-    "card_counts": N_("Card Counts"),
-    "hourly": N_("Hourly Breakdown"),
-    "future_due": N_("Future Due"),
-    "review_intervals": N_("Review Intervals"),
-    "stability": N_("Stability"),
-    "difficulty": N_("Difficulty"),
-    "retrievability": N_("Retrievability"),
+    **CORE_CHART_DEFAULT_LABELS,
     "text_label": N_("Text Widget"),
 }
 # Names that older versions saved when pinning a chart from the Deep Dive.

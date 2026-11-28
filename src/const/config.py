@@ -60,6 +60,11 @@ class Config:
     DASH_SHOW_CARDS_BURIED = 'Dash_Show_Cards_Buried'
     DASH_SHOW_CARDS_DELETED = 'Dash_Show_Cards_Deleted'
     DASH_SHOW_DUE_TODAY = 'Dash_Show_Due_Today'
+    DUE_TODAY_INCLUDE_BACKLOG = 'Due_Today_Include_Backlog'
+    DASH_SHOW_DUE_TOMORROW = 'Dash_Show_Due_Tomorrow'
+    DASH_SHOW_UPCOMING_DUE = 'Dash_Show_Upcoming_Due'
+    UPCOMING_DUE_RANGE = 'Upcoming_Due_Range'
+    DASH_STAT_PRECISIONS = 'Dash_Stat_Precisions'  # {stat key: 0..4} per-card decimal precision in Deep Dive
     DASH_SHOW_BACKLOG = 'Dash_Show_Backlog'
     DASH_SHOW_AVG_RETRIEVABILITY = 'Dash_Show_Avg_Retrievability'
     DASH_SHOW_AVG_STABILITY = 'Dash_Show_Avg_Stability'
@@ -93,6 +98,7 @@ class Config:
     DETAILS_DEEP_DIVE_IDENTIFIER = 'Details_Deep_Dive_Identifier'
     DETAILS_DEEP_DIVE_TITLE = 'Details_Deep_Dive_Title'
     DETAILS_DEEP_DIVE_PERIOD_RANGE = 'Details_Deep_Dive_Period_Range'
+    DETAILS_DEEP_DIVE_PERIOD_CUSTOM_DAYS = 'Details_Deep_Dive_Period_Custom_Days'
     DETAILS_EXPANDED_DECKS = 'Details_Expanded_Decks'
     DETAILS_EXPANDED_DECKS_SET = 'Details_Expanded_Decks_Set'
     DEEP_DIVE_CHARTS_COLLAPSIBLE = 'Deep_Dive_Charts_Collapsible'
@@ -236,6 +242,7 @@ class Config:
     PINNED_POSITION_TOP = 'Pinned_Position_Top'
     PINNED_CHARTS_COLLAPSIBLE = 'Pinned_Charts_Collapsible'
     PINNED_EMPTY_HINT = 'Pinned_Empty_Hint'  # "Add a widget" card when nothing is pinned
+    PINNED_SHOW_IN_OVERVIEW = 'Pinned_Show_In_Overview'  # Show pinned widgets on deck overview & congrats screens
     PINNED_CARD_LABELS = 'Pinned_Card_Labels'  # period / deck labels next to the charts' titles
     PINNED_MARGIN_SIDE = 'Pinned_Margin_Side'
     PINNED_MARGIN_TOP = 'Pinned_Margin_Top'
@@ -326,6 +333,10 @@ class Config:
         DASH_SHOW_CARDS_BURIED: False,
         DASH_SHOW_CARDS_DELETED: False,
         DASH_SHOW_DUE_TODAY: False,
+        DUE_TODAY_INCLUDE_BACKLOG: False,
+        DASH_SHOW_UPCOMING_DUE: False,
+        UPCOMING_DUE_RANGE: {"mode": "days", "days": 1},
+        DASH_STAT_PRECISIONS: {},
         DASH_SHOW_BACKLOG: False,
         DASH_SHOW_AVG_RETRIEVABILITY: False,
         DASH_SHOW_AVG_STABILITY: False,
@@ -423,7 +434,7 @@ class Config:
             "Dash_Show_Again", "Dash_Show_Best_Day", "Dash_Show_Cards_Total", "Dash_Show_Cards_New",
             "Dash_Show_Cards_Learning", "Dash_Show_Cards_Young", "Dash_Show_Cards_Mature",
             "Dash_Show_Cards_Suspended", "Dash_Show_Cards_Buried", "Dash_Show_Cards_Deleted",
-            "Dash_Show_Due_Today", "Dash_Show_Backlog", "Dash_Show_Avg_Retrievability",
+            "Dash_Show_Due_Today", "Dash_Show_Upcoming_Due", "Dash_Show_Backlog", "Dash_Show_Avg_Retrievability",
             "Dash_Show_Avg_Stability", "Dash_Show_Lapses",
         ],
         DASH_STAT_ROW_NUMS: {},
@@ -481,6 +492,7 @@ class Config:
         PINNED_POSITION_TOP: True,
         PINNED_CHARTS_COLLAPSIBLE: False,
         PINNED_EMPTY_HINT: True,
+        PINNED_SHOW_IN_OVERVIEW: "always",
         PINNED_CARD_LABELS: True,
         PINNED_MARGIN_SIDE: 20,
         PINNED_MARGIN_TOP: 0,
@@ -555,6 +567,7 @@ class Config:
         DETAILS_DEEP_DIVE_IDENTIFIER: None,
         DETAILS_DEEP_DIVE_TITLE: '',
         DETAILS_DEEP_DIVE_PERIOD_RANGE: None,
+        DETAILS_DEEP_DIVE_PERIOD_CUSTOM_DAYS: None,
         DETAILS_EXPANDED_DECKS: [],
         DETAILS_EXPANDED_DECKS_SET: False,
         DEEP_DIVE_CHARTS_COLLAPSIBLE: True,

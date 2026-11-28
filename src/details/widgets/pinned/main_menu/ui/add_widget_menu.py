@@ -1,29 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Deep Dive Stats contributors
-"""What can be added to the main screen (charts, stat cards by group, the text widget), how
-a new one is pinned, and the "Add Widget..." entry of the right-click menu."""
+"""What can be added to the main screen (charts, stat cards by group, the text widget) and how
+a new one is pinned."""
 import copy
 
-from aqt.qt import QAction, QTimer
-
+from ......const.charts import CORE_CHART_MENU_ITEMS as CHARTS
 from .....ui import Period
 from .....logic.widget_registry import WidgetRegistry
-from ......i18n import tr, N_
-
-CHARTS = (
-    ("activity", N_("Activity")),
-    ("retention", N_("Retention")),
-    ("heatmap", N_("Heatmap")),
-    ("added", N_("Added")),
-    ("distribution", N_("Distribution")),
-    ("card_counts", N_("Card Counts")),
-    ("hourly", N_("Hourly Breakdown")),
-    ("future_due", N_("Future Due")),
-    ("review_intervals", N_("Review Intervals")),
-    ("stability", N_("Card Stability")),
-    ("difficulty", N_("Card Difficulty")),
-    ("retrievability", N_("Card Retrievability")),
-)
+from ......i18n import N_
 
 
 def chart_groups():
@@ -50,7 +34,8 @@ STAT_GROUPS = (
     (N_("Cards"), ("DASH_SHOW_CARDS_TOTAL", "DASH_SHOW_CARDS_NEW", "DASH_SHOW_CARDS_LEARNING", "DASH_SHOW_CARDS_YOUNG",
                "DASH_SHOW_CARDS_MATURE", "DASH_SHOW_CARDS_SUSPENDED", "DASH_SHOW_CARDS_BURIED",
                "DASH_SHOW_CARDS_DELETED")),
-    (N_("Schedule and memory"), ("DASH_SHOW_DUE_TODAY", "DASH_SHOW_BACKLOG", "DASH_SHOW_LAPSES",
+    (N_("Schedule and memory"), ("DASH_SHOW_DUE_TODAY", "DASH_SHOW_UPCOMING_DUE",
+                             "DASH_SHOW_BACKLOG", "DASH_SHOW_LAPSES",
                              "DASH_SHOW_AVG_RETRIEVABILITY", "DASH_SHOW_AVG_STABILITY")),
 )
 
@@ -117,28 +102,3 @@ def pin_new(manager, choice, after_id=None, fields=None, refresh=True):
     if refresh:
         manager.refresh()
     return new_id
-
-
-def add_widget_actions(menu, manager, icon_fn=None, after_def=None):
-    """The "Add Widget..." entry: it opens the widget gallery, and the widget picked goes
-    right after the one right clicked (after_def), or in a new box below it when it is of
-    another kind (see add_here.add_at)."""
-    act = QAction(tr("Add Widget..."), menu)
-    if icon_fn is not None:
-        act.setIcon(icon_fn("plus"))
-    target = None
-    if isinstance(after_def, dict) and after_def.get("id"):
-        from .....logic.pinned_layout import box_of, family, row_of
-
-        target = {"kind": "after", "id": after_def["id"], "family": family(after_def),
-                  "box": box_of(after_def), "row": row_of(after_def)}
-
-    def _open():
-        from .add_here import open_gallery_at
-
-        open_gallery_at(manager, target)
-
-    # Opened once the menu has closed (a window opened from inside its loop starts white).
-    act.triggered.connect(lambda _=False: QTimer.singleShot(0, _open))
-    menu.addAction(act)
-    return act

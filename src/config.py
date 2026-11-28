@@ -644,6 +644,8 @@ def apply_imported_settings(target: "ConfigManager", data: dict, shareable: bool
             seen = {json.dumps(x, sort_keys=True) for x in imp_val}
             merged = copy.deepcopy(imp_val) + [copy.deepcopy(x) for x in old_val if json.dumps(x, sort_keys=True) not in seen]
             new[merge_key] = merged
+        elif isinstance(old_val, (dict, list)) and old_val and imp_val is None:
+            new[merge_key] = copy.deepcopy(old_val)
     normalized = target._normalize_config(new)
     target._save_config(normalized)
     for manager in _live_managers() + [target]:

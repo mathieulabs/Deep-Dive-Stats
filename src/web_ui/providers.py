@@ -5,20 +5,21 @@
 _TYPES = ("mature", "young", "relearn", "learn", "cram")
 
 
+from datetime import datetime as _dt
+
+
 def _row_start(r):
     """(start ms, length ms) of a history row: a day from its rollover hour ("YYYY-MM-DD"), or a 10-minute row
     ("YYYY-MM-DD HH:MM"); (None, None) when it has no such date."""
-    from datetime import datetime
-
     s = str(r.get("date") or r.get("logical_date") or "")
+    if not s:
+        return None, None
     try:
-        return int(datetime.strptime(s, "%Y-%m-%d %H:%M").timestamp() * 1000), 600000
-    except ValueError:
-        pass
-    try:
-        from ..utils import rollover_hour
+        if len(s) == 10:
+            from ..utils import rollover_hour
 
-        return int(datetime.strptime(s, "%Y-%m-%d").replace(hour=rollover_hour()).timestamp() * 1000), 86400000
+            return int(_dt.strptime(s, "%Y-%m-%d").replace(hour=rollover_hour()).timestamp() * 1000), 86400000
+        return int(_dt.strptime(s, "%Y-%m-%d %H:%M").timestamp() * 1000), 600000
     except Exception:
         return None, None
 
@@ -330,26 +331,57 @@ def stats(deck, span, options=None):
     values = _build_stat_values_map(
         deck, int(span), _custom_days(), cfg=cfg, with_day_stats=True, with_deck_state=True,
     ) or {}
+    from ..details.logic.formatting import fmt_num
+    from ..details.logic.stat_cards import (
+        DECIMAL_STAT_KEYS,
+        due_today_count,
+        format_stat_card_with_precision,
+        normalize_stat_precision,
+    )
+
     labels = conf.get(Config.DASH_STAT_LABELS) or {}
     colors = conf.get(Config.DASH_STAT_COLORS) or {}
+    precs = conf.get(Config.DASH_STAT_PRECISIONS) or {}
+    due_incl_backlog = bool(conf.get(Config.DUE_TODAY_INCLUDE_BACKLOG, False))
     cards = []
     rows = conf.get(Config.DASH_STAT_ROW_NUMS) or {}
     for key in conf.get(Config.DASH_STAT_ORDER) or []:
         if not conf.get(key, False):
             continue
         title, fallback = get_stat_card_info(key)
+        if key == Config.DASH_SHOW_UPCOMING_DUE:
+            from ..details.logic.stat_cards import upcoming_due_title
+
+            title = upcoming_due_title(conf.get(Config.UPCOMING_DUE_RANGE))
         color_key = STAT_KEY_TO_COLOR_KEY.get(key)
         color = colors.get(key) or (get_color(conf, color_key, "details") if color_key else fallback)
         label = labels.get(key)
+        raw_val = values.get(key, "...")
+        if key == Config.DASH_SHOW_DUE_TODAY and due_incl_backlog:
+            cnt = due_today_count(values.get("_future_due_dist"), include_backlog=True)
+            if cnt is not None:
+                raw_val = fmt_num(cnt)
+        card_prec = normalize_stat_precision(precs.get(key)) if key in DECIMAL_STAT_KEYS else None
+        if card_prec is not None:
+            reformatted = format_stat_card_with_precision(
+                key, values.get("_totals"), card_prec,
+                upcoming_spec=conf.get(Config.UPCOMING_DUE_RANGE),
+            )
+            if reformatted is not None:
+                raw_val = reformatted
         cards.append({
             "key": key,
             "label": title if label is None else tr_name(str(label)),
-            "value": str(values.get(key, "...")),
+            "value": str(raw_val),
             "color": color,
             "row": int(rows.get(key, 0) or 0),
             "own_color": bool(colors.get(key)),
             "style": _card_style(conf, key),
             "active_twin": _twin_of(key),
+            "future_range": conf.get(Config.UPCOMING_DUE_RANGE) if key == Config.DASH_SHOW_UPCOMING_DUE else None,
+            "include_backlog": due_incl_backlog if key == Config.DASH_SHOW_DUE_TODAY else None,
+            "has_precision": key in DECIMAL_STAT_KEYS,
+            "decimal_precision": card_prec,
         })
     return {"cards": cards,
             "unlocked": list(conf.get("UNLOCKED_EFFECTS") or []),
@@ -398,6 +430,11 @@ def _custom_days(options=None):
     d = (own or {}).get("custom_days") if isinstance(own, dict) else None
     if d is None and isinstance(options, dict):
         d = options.get("custom_days")
+    if d is None:
+        try:
+            d = _cfg().config.get("Details_Deep_Dive_Period_Custom_Days")
+        except Exception:
+            d = None
     try:
         return int(d) if d else 7
     except (TypeError, ValueError):
@@ -501,7 +538,7 @@ def card_counts(deck, span, options=None):
     merged = raw_counts.pop("merged", None) if isinstance(raw_counts, dict) else None
     out = {
         "counts": raw_counts,
-        "separate": bool(conf.get(Config.PIE_CHART_SEPARATE_SUSPENDED, False)),
+        "separate": bool(_setting("card_counts", "separate_suspended", conf.get(Config.PIE_CHART_SEPARATE_SUSPENDED, False))),
         "show_legend": bool(_setting("card_counts", "show_legend", True)),
         "legend_mode": str(_setting("card_counts", "legend_mode", "auto") or "auto"),
         "legend_pct": bool(_setting("card_counts", "legend_pct", False)),  # each count's share in the legend
@@ -575,7 +612,7 @@ def stability(deck, span, options=None):
         mode, dist=dist, p50=p50, p95=p95, one_month_days=31, all_fallback_days=30, invalid_fallback_days=1,
         minimum_days=1, positive_only=False,
     )
-    median = int(compute_fsrs_distribution_percentiles(dist, percentiles=(0.50,), positive_only=False, default_value=0)["values"].get(0.50, 0))
+    median = int(found["values"].get(0.50, 0)) if found.get("total", 0) > 0 else 0
     label = short[modes.index(mode)] if mode in modes else ""
     return {"data": _plain(dist), "max_days": max_days, "median": median, "filter_label": str(label),
             "filter_labels": [str(x) for x in _long], "filter_idx": idx, **pie_settings("stability")}
@@ -610,6 +647,9 @@ def retention(deck, span, options=None):
     return {"data": _plain(src.get("retention_data"))}
 
 
+import threading as _threading
+
+_CACHE_LOCK = _threading.Lock()
 _FUTURE = {}
 
 
@@ -633,13 +673,15 @@ def _future_cells(deck, year):
     from ..details.logic.history_provider import HistoryProvider
 
     key = (_deck_key(deck), year, _search_key())
-    hit = _FUTURE.get(key)
+    with _CACHE_LOCK:
+        hit = _FUTURE.get(key)
     if hit and time.monotonic() - hit[0] < 60:
         return hit[1]
     cells = HistoryProvider.fetch_future_reviews(deck, year, _cfg())
-    if len(_FUTURE) > 16:
-        _FUTURE.clear()
-    _FUTURE[key] = (time.monotonic(), cells)
+    with _CACHE_LOCK:
+        if len(_FUTURE) > 16:
+            _FUTURE.clear()
+        _FUTURE[key] = (time.monotonic(), cells)
     return cells
 
 
@@ -710,13 +752,15 @@ def _hires_rows(deck, bounds, kind="reviews"):
     from ..details.logic.data.section_fetchers import fetch_section_data
 
     key = (_deck_key(deck), int(bounds[0]), int(bounds[1]), kind, _last_review_id(), _search_key())
-    hit = _HIRES.get(key)
+    with _CACHE_LOCK:
+        hit = _HIRES.get(key)
     if hit is None:
         hit = fetch_section_data(_cfg(), kind, deck_id=(None if deck == -1 else deck), is_deleted=(deck == -1),
                                  override_start_ms=int(bounds[0]), override_end_ms=int(bounds[1]), override_bin_ms=600000) or []
-        if len(_HIRES) > 8:
-            _HIRES.clear()
-        _HIRES[key] = hit
+        with _CACHE_LOCK:
+            if len(_HIRES) > 8:
+                _HIRES.clear()
+            _HIRES[key] = hit
     return hit
 
 
@@ -945,10 +989,7 @@ def zoom_stats(deck, span, first=None, last=None, bounds=None, types=None):
 
         for wt in ("answer_time", "interval_ratings", "rating_fatigue", "sibling_ratings", "fsrs_calibration", "forgetting_curve", "fsrs_fatigue"):
             if want is None or wt in want:
-                if bounds:
-                    out[wt] = daily_metric(wt, deck, span, days=rows)
-                else:
-                    out[wt] = daily_metric(wt, deck, span, {"_zoom": (first, last)})
+                out[wt] = daily_metric(wt, deck, span, days=rows)
         need_wh = want is None or "week_hours" in want
         need_tr = want is None or "todays_retention" in want
         if need_wh or need_tr:
@@ -1195,7 +1236,7 @@ def _deck_figures(did, span, need_hist, need_state):
                 out[field] = sum(counts.get(k, 0) or 0 for k in keys) if isinstance(counts, dict) else None
             fd = tot.get("future_due")
             dist = fd.get("distribution") if isinstance(fd, dict) else None
-            out["due_today"] = out["backlog"] = None
+            out["due_today"] = out["due_tomorrow"] = out["backlog"] = None
             try:
                 from aqt import mw
 
@@ -1203,7 +1244,7 @@ def _deck_figures(did, span, need_hist, need_state):
             except Exception:
                 today = None
             if isinstance(dist, dict) and today is not None:
-                due = back = 0
+                due = tmr = back = 0
                 for day, n in dist.items():
                     try:
                         day = int(day)
@@ -1212,9 +1253,11 @@ def _deck_figures(did, span, need_hist, need_state):
                     if 0 <= day < 1000000000:
                         if day == today:
                             due += n or 0
+                        elif day == today + 1:
+                            tmr += n or 0
                         elif day < today:
                             back += n or 0
-                out["due_today"], out["backlog"] = due, back
+                out["due_today"], out["due_tomorrow"], out["backlog"] = due, tmr, back
             fsrs = tot.get("fsrs") if isinstance(tot.get("fsrs"), dict) else {}
             for key, field in (("avg_retrievability", "retrievability"), ("avg_stability", "stability")):
                 hist = fsrs.get(field) or {}
@@ -1246,6 +1289,14 @@ _MEMO = {}
 _KEEP_S = 1800.0
 
 
+def clear_caches():
+    """Drop in-memory chart/table/future/hires memos (on profile switch or explicit Clear Cache)."""
+    with _CACHE_LOCK:
+        _MEMO.clear()
+        _FUTURE.clear()
+        _HIRES.clear()
+
+
 def _memo(key, fn, ttl=_KEEP_S):
     """The table's data per time span, kept for a while (the normal window keeps each tab's snapshot in memory):
     same key (and no new review in the history cache) = the same answer. Returns (value, hit)."""
@@ -1264,13 +1315,15 @@ def _memo(key, fn, ttl=_KEEP_S):
         sq = ""
     full = (key, rev, sq)
     now = time.monotonic()
-    hit = _MEMO.get(full)
+    with _CACHE_LOCK:
+        hit = _MEMO.get(full)
     if hit and now - hit[0] < ttl:
         return hit[1], True
     val = fn()
-    if len(_MEMO) > 600:
-        _MEMO.clear()
-    _MEMO[full] = (now, val)
+    with _CACHE_LOCK:
+        if len(_MEMO) > 600:
+            _MEMO.clear()
+        _MEMO[full] = (now, val)
     return val, False
 
 
@@ -1293,6 +1346,8 @@ def table(tab, sort=None, expanded=None, deck=None, _prepared=None, _deck_rows=N
     cfg = _addon_config()
     conf = cfg.config
     tabs = get_active_tabs_config(cfg)
+    if not tabs:
+        return {"tab": 0, "tabs": [], "columns": [], "rows": [], "total_bottom": bool(conf.get(Config.TABLE_TOTAL_BOTTOM, False))}
     tab = max(0, min(int(tab or 0), len(tabs) - 1))
     t = tabs[tab]
     range_type = t.get("range", "week")
@@ -1510,7 +1565,7 @@ def table(tab, sort=None, expanded=None, deck=None, _prepared=None, _deck_rows=N
             put("ret_true", lambda v: num("0%" if v == 0 else f"{v:.{prec}f}%"))
             for key in ("rev_young", "rev_mature", "again", "lapses", "best_day", "cards_total", "cards_new",
                         "cards_learning", "cards_young", "cards_mature", "cards_suspended", "cards_buried",
-                        "due_today", "backlog"):
+                        "due_today", "due_tomorrow", "backlog"):
                 put(key, fmt_num)
             put("reviews_per_day", lambda v: fmt_num(v, prec))
             put("time_per_day", lambda v: format_hours(v, use_decimal=use_decimal, hrs_text=hrs_unit, min_text=min_unit))
@@ -1630,11 +1685,17 @@ def deck_tabs(expanded_names=None, current=None):
             cur_name = mw.col.decks.name(int(current)) or ""
     except Exception:
         pass
+    parent_names = set()
+    for n in names:
+        idx = n.rfind("::")
+        while idx > 0:
+            parent_names.add(n[:idx])
+            idx = n.rfind("::", 0, idx)
     for name, did in decks:
         parts = name.split("::")
         if any("::".join(parts[:j]) not in expanded for j in range(1, len(parts))):
             continue
-        kids = any(n.startswith(name + "::") for n in names)
+        kids = name in parent_names
         tabs.append({"title": deck_title(parts[-1]), "did": did, "name": name, "kids": kids, "open": kids and name in expanded,
                      "keep": bool(cur_name) and cur_name.startswith(name + "::")})
     return tabs

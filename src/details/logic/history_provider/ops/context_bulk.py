@@ -57,12 +57,17 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
         deleted_cards_count = _deleted_cards_count(slices)
         provider_cls._session_deleted_count = deleted_cards_count
 
+    from .....utils import home_deck_sql, revlog_ms_sql
+
+    home = home_deck_sql()
+    rev_ms = revlog_ms_sql()
+
     # Handle both seconds (pre-2020) and milliseconds (modern)
     def query_rev(part):
         return f"""
         SELECT 
-            COALESCE((CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), -1) as hdid,
-            {get_daystart_epoch_sql('CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END', is_ms=True)} as bin_idx,
+            COALESCE({home}, -1) as hdid,
+            {get_daystart_epoch_sql(rev_ms, is_ms=True)} as bin_idx,
             COUNT(*) as reviews,
             COALESCE(SUM(revlog.time), 0) as time_ms,
             COALESCE(SUM(CASE WHEN revlog.ease > 1 THEN 1 ELSE 0 END), 0) as passed,
@@ -102,8 +107,8 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
         FROM revlog
         LEFT JOIN cards ON revlog.cid = cards.id
         WHERE revlog.type < {REVLOG_RESCHED}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {rev_start_ms} 
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+        AND {rev_ms} >= {rev_start_ms} 
+        AND {rev_ms} < {end_ms}
         {delta_filter} {part}
         GROUP BY hdid, bin_idx
     """
@@ -114,7 +119,7 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
     if is_delta and min_rev_id is not None:
         touched = f"""
             (CASE WHEN odid > 0 THEN odid ELSE did END) IN (
-                SELECT DISTINCT COALESCE((CASE WHEN c2.odid > 0 THEN c2.odid ELSE c2.did END), -1)
+                SELECT DISTINCT COALESCE({home_deck_sql('c2')}, -1)
                 FROM revlog rl LEFT JOIN cards c2 ON rl.cid = c2.id
                 WHERE rl.id > {min_rev_id}
             )"""
@@ -161,16 +166,16 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
     def query_hourly(part):
         return f"""
         SELECT 
-            COALESCE((CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), -1) as hdid,
-            {get_daystart_epoch_sql('CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END', is_ms=True)} as bin_idx,
-            CAST(strftime('%H', (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) / 1000, 'unixepoch', 'localtime') AS INT) as hour_idx,
+            COALESCE({home}, -1) as hdid,
+            {get_daystart_epoch_sql(rev_ms, is_ms=True)} as bin_idx,
+            CAST(strftime('%H', {rev_ms} / 1000, 'unixepoch', 'localtime') AS INT) as hour_idx,
             COUNT(*) as total,
             SUM(CASE WHEN revlog.ease > 1 THEN 1 ELSE 0 END) as correct
         FROM revlog
         LEFT JOIN cards ON revlog.cid = cards.id
         WHERE revlog.type < {REVLOG_RESCHED}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {rev_start_ms}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+        AND {rev_ms} >= {rev_start_ms}
+        AND {rev_ms} < {end_ms}
         {delta_filter} {part}
         GROUP BY hdid, bin_idx, hour_idx
     """
@@ -231,29 +236,6 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
         rows_added_deleted = []
     rows_added = list(rows_added) + list(rows_added_deleted)
 
-    rows_dist = []
-    def query_dist(part):
-        return f"""
-        SELECT 
-            COALESCE((CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), -1) as hdid,
-            CASE 
-                WHEN revlog.type IN (0, 2) THEN 'learning'
-                WHEN revlog.type = 1 AND revlog.lastIvl < 21 THEN 'young'
-                WHEN revlog.type = 1 AND revlog.lastIvl >= 21 THEN 'mature'
-                ELSE 'other'
-            END as card_type,
-            revlog.ease,
-            COUNT(*) as count
-        FROM revlog
-        LEFT JOIN cards ON revlog.cid = cards.id
-        WHERE revlog.type < {REVLOG_RESCHED}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {rev_start_ms} 
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
-        {delta_filter} {part}
-        GROUP BY (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), card_type, revlog.ease
-    """
-    rows_dist = _sliced_all(query_dist, slices, 3)
-
     deck_data = {} # {did: {reviews: [], counts: {}, ...}}
     active_days_map = {} # {did: set(bin_idx)}
 
@@ -309,6 +291,13 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
         s["hard"] += c_ha
         s["good"] += c_go
         s["easy"] += c_ea
+        dist = entry["distribution"]
+        dl = dist["learning"]
+        dl[0] += l_b1; dl[1] += l_b2; dl[2] += l_b3; dl[3] += l_b4
+        dy = dist["young"]
+        dy[0] += y_b1; dy[1] += y_b2; dy[2] += y_b3; dy[3] += y_b4
+        dm = dist["mature"]
+        dm[0] += m_b1; dm[1] += m_b2; dm[2] += m_b3; dm[3] += m_b4
 
         if reviews > 0:
             active_days_map.setdefault(did, set()).add(bin_idx)
@@ -334,10 +323,6 @@ def fetch_all_decks_context(provider_cls, addon_config, range_type=Period.YEAR, 
 
     for did, bin_idx, count in rows_added:
         get_entry(did)["added"][bin_idx] = count
-
-    for did, ctype, ease, count in rows_dist:
-        if ctype in ["learning", "young", "mature"] and 1 <= ease <= 4:
-            get_entry(did)["distribution"][ctype][ease-1] = count
 
     for did, bin_idx, hour_idx, total, correct in rows_hourly:
         e = get_entry(did)

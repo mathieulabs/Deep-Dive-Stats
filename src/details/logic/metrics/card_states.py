@@ -35,7 +35,7 @@ _AGG = {}  # aggregated timelines per deck (states, loads), kept until the histo
 
 def _day_sql(column, roll):
     """SQL of the Anki day (local date, the day starting at the rollover hour) of a ms id."""
-    return f"date({column} / 1000 - {int(roll) * 3600}, 'unixepoch', 'localtime')"
+    return f"date({column} / 1000, 'unixepoch', 'localtime', '-{int(roll)} hours')"
 
 
 _ORD = {}
@@ -110,11 +110,11 @@ def _events(rows, current=None):
     return out
 
 
-def _read(where=""):
+def _read(where="", card_where=""):
     from .. import rollover_hour
 
     roll = int(rollover_hour() or 0)
-    now = {int(cid): (int(t or 0), int(ivl or 0)) for cid, t, ivl in mw.col.db.all("SELECT id, type, ivl FROM cards")}
+    now = {int(cid): (int(t or 0), int(ivl or 0)) for cid, t, ivl in mw.col.db.all(f"SELECT id, type, ivl FROM cards {card_where}")}
     by_card = {}
     cur, rows = None, []
     for cid, day, rtype, ease, ivl, factor in mw.col.db.all(f"""
@@ -134,42 +134,46 @@ def _read(where=""):
     return by_card, roll
 
 
-def _all_events():
+def _delta_update(prev, last_max_id):
+    from ....utils import sql_id_list
+
+    by_card = dict(prev)
+    cids = [int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", last_max_id)]
+    for i in range(0, len(cids), 500):
+        chunk = cids[i:i + 500]
+        id_list = sql_id_list(chunk)
+        fresh, _roll = _read(f"WHERE cid IN {id_list}", f"WHERE id IN {id_list}")
+        for cid in chunk:
+            if cid in fresh:
+                by_card[cid] = fresh[cid]
+            else:
+                by_card.pop(cid, None)
+    return by_card
+
+
+def _clear_agg():
+    with _LOCK:
+        _AGG.clear()
+
+
+def _roll_key():
     from .. import rollover_hour
 
-    from .revlog_stamp import revlog_stamp
-    max_id, count = revlog_stamp()  # (kept: one read of the history for all the charts)
-    max_id, count = int(max_id or 0), int(count or 0)
-    roll = int(rollover_hour() or 0)
-    with _LOCK:
-        st = dict(_STATE)
-    same = st.get("col") == id(mw.col) and st.get("roll") == roll
-    if same and st.get("max_id") == max_id and st.get("count") == count:
-        return st["by_card"], (max_id, count)
-    by_card = None
-    if same and st.get("max_id") and count >= st.get("count", 0):
-        new_rows = mw.col.db.scalar("SELECT count() FROM revlog WHERE id > ?", st["max_id"])
-        if int(new_rows or 0) == count - st["count"]:
-            # Only new reviews: the cards answered since are read again.
-            from ....utils import sql_id_list
+    return int(rollover_hour() or 0)
 
-            by_card = dict(st["by_card"])
-            cids = [int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", st["max_id"])]
-            for i in range(0, len(cids), 500):
-                chunk = cids[i:i + 500]
-                fresh, _roll = _read(f"WHERE cid IN {sql_id_list(chunk)}")
-                for cid in chunk:
-                    if cid in fresh:
-                        by_card[cid] = fresh[cid]
-                    else:
-                        by_card.pop(cid, None)
-    if by_card is None:
-        by_card, roll = _read()
-    with _LOCK:
-        _STATE.clear()
-        _STATE.update({"col": id(mw.col), "roll": roll, "max_id": max_id, "count": count, "by_card": by_card})
-        _AGG.clear()
-    return by_card, (max_id, count)
+
+from .revlog_stamp import RevlogIncrementalCache  # noqa: E402
+
+_CACHE = RevlogIncrementalCache(
+    lambda: _read()[0],
+    _delta_update,
+    extra_key=_roll_key,
+    on_refresh=_clear_agg,
+)
+
+
+def _all_events():
+    return _CACHE.get(return_stamp=True)
 
 
 class Timeline:

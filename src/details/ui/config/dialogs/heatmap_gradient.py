@@ -28,12 +28,7 @@ def color_label(i, n):
     return tr("Middle") if n == 3 else "%s %d" % (tr("Middle"), i)
 
 
-def mix_hex(a, b):
-    try:
-        ra, rb = int(a.lstrip("#")[:6], 16), int(b.lstrip("#")[:6], 16)
-    except ValueError:
-        return b
-    return "#%02x%02x%02x" % tuple(((ra >> s & 255) + (rb >> s & 255)) // 2 for s in (16, 8, 0))
+from .....utils import mix_hex
 
 
 def _sign_icon(color, plus):
@@ -165,7 +160,9 @@ def edit_gradient(parent, conf, write, on_change, new=False, seed=None):
     dlg.setWindowTitle(tr("Gradient"))
     dlg.setMinimumWidth(320)
     try:
-        set_qss(dlg, get_settings_dialog_style(True, conf))
+        from ...theme import get_theme_effective_is_dark
+
+        set_qss(dlg, get_settings_dialog_style(get_theme_effective_is_dark(conf), conf))
     except Exception:
         pass
     lay = QVBoxLayout(dlg)

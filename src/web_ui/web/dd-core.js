@@ -6,6 +6,8 @@
   // whatever code sets DD._noAnim around an update and puts it back after
   let noAnim = false;
   Object.defineProperty(DD, '_noAnim', {configurable: true, get: function(){ return noAnim || !!DD.animOff; }, set: function(v){ noAnim = !!v; }});
+  DD.noAnim = function(fn){ const p = noAnim; noAnim = true; try { return fn(); } finally { noAnim = p; } };
+  DD.closeMenus = function(){ document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); }); };
   DD.anim = {on: true, appear: true, zoom: true, style: 'morph', speed: 1};
   DD.setAnim = function(a){
     DD.anim = Object.assign({on: true, appear: true, zoom: true, style: 'morph', speed: 1}, a || {});
@@ -21,9 +23,11 @@
     if (style === 'none'){ const p = noAnim; noAnim = true; try { fn(); } finally { noAnim = p; } return; }
     if (style !== 'fade' || !el || !document.body.animate){ fn(); return; }
     const shots = [];
-    el.querySelectorAll('canvas').forEach(function(c){
+    el.querySelectorAll('canvas[data-dd-shot]').forEach(function(old){ old.remove(); });
+    el.querySelectorAll('canvas:not([data-dd-shot])').forEach(function(c){
       const par = c.parentNode; if (!par || !c.width || !c.height || !c.offsetWidth) return;
       const cp = document.createElement('canvas'); cp.width = c.width; cp.height = c.height;
+      cp.dataset.ddShot = '1';
       try { cp.getContext('2d').drawImage(c, 0, 0); } catch (e) { return; }
       const rc = c.getBoundingClientRect(), rp = par.getBoundingClientRect();
       if (getComputedStyle(par).position === 'static') par.style.position = 'relative';
@@ -383,7 +387,11 @@
       tip.style.left = Math.max(4, Math.min(window.innerWidth - tr.width - 4, withTitle ? r.left : r.right - tr.width)) + 'px';
       tip.style.top = (r.bottom + 5) + 'px';
     }
-    function hideTip(){ if (tip){ tip.remove(); tip = null; } }
+    let offTip = null;
+    function hideTip(){
+      if (offTip){ window.removeEventListener('pointerdown', offTip, true); offTip = null; }
+      if (tip){ tip.remove(); tip = null; }
+    }
     stat.addEventListener('mouseenter', function(){ if (stat.classList.contains('dd-stat-ico')) showTip(stat); });
     stat.addEventListener('mouseleave', hideTip);
     stat.addEventListener('click', function(e){
@@ -391,8 +399,9 @@
       e.stopPropagation();
       if (tip){ hideTip(); return; }
       showTip(stat);
-      const off = function(ev){ if (tip && !tip.contains(ev.target) && ev.target !== stat){ hideTip(); window.removeEventListener('pointerdown', off, true); } };
-      setTimeout(function(){ window.addEventListener('pointerdown', off, true); }, 0);
+      offTip = function(ev){ if (tip && !tip.contains(ev.target) && ev.target !== stat) hideTip(); };
+      const fn = offTip;
+      setTimeout(function(){ if (offTip === fn) window.addEventListener('pointerdown', fn, true); }, 0);
     });
     const tt = head.querySelector('.dd-title');
     if (tt){
@@ -436,12 +445,13 @@
   DD.__push = function(event, payload){ (listeners[event] || []).forEach(function(fn){ fn(payload); }); };
   // ---- axis numbers that slide (Chart_Axis_Anim 'slide', as Anki's d3 charts while the scale moves) ----
   DD.axisSlide = function(){ return !(DD.theme && DD.theme.axis_anim === 'count'); };  // the default: slide
-  DD.niceTicks = function(min, max, n){
+  DD.niceTicks = function(min, max, n, whole){
     min = +min || 0; max = +max || 0; n = n || 4;
     const span = max - min;
     if (!(span > 0)) return [min];
     const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), fr = raw / p;
-    const step = (fr >= 7.0711 ? 10 : fr >= 3.1623 ? 5 : fr >= 1.4142 ? 2 : 1) * p;  // d3's tickStep
+    let step = (fr >= 7.0711 ? 10 : fr >= 3.1623 ? 5 : fr >= 1.4142 ? 2 : 1) * p;  // d3's tickStep
+    if (whole && step < 1) step = 1;  // counts (reviews, cards): no 0.2 review on the axis
     const out = [];
     for (let v = Math.ceil(min / step - 1e-9) * step; v <= max * (1 + 1e-9) + 1e-9 && out.length < 60; v += step) out.push(+v.toPrecision(12));
     return out;
@@ -449,8 +459,8 @@
   // the round values written at rest on a scale min..max: with the exact top (and the exact bottom when it is not 0)
   // written too, those closer to them than half a step (at least 24 px, two lines of text) are left out: 539 over 500
   // read as one, and 1.1h a third of a step over 1h looked crowded among the evenly spaced others
-  function slideShown(min, max, n, px, bottom){
-    const span = Math.max(1e-9, max - min), all = DD.niceTicks(min, max, n);
+  function slideShown(min, max, n, px, bottom, whole){
+    const span = Math.max(1e-9, max - min), all = DD.niceTicks(min, max, n, whole);
     const stepPx = all.length > 1 ? (all[1] - all[0]) / span * px : px;
     const gap = Math.max(24, 0.5 * stepPx);
     return all.filter(function(v){
@@ -523,7 +533,7 @@
     const fromMin = o.fromMin || 0, toMin = o.toMin || 0, curMin = o.curMin || 0, bottom = !!o.bottom;
     t = Math.max(0, Math.min(1, t == null ? 1 : t)); curMax = curMax > curMin ? curMax : curMin + 1;
     const span = curMax - curMin, sm = function(x){ x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-    const a = slideShown(fromMin, fromMax, n, px, bottom), b = slideShown(toMin, toMax, n, px, bottom), out = [];
+    const a = slideShown(fromMin, fromMax, n, px, bottom, o.whole), b = slideShown(toMin, toMax, n, px, bottom, o.whole), out = [];
     const ka = a.map(String), kb = b.map(String);
     a.forEach(function(v){ const kept = kb.indexOf(String(v)) >= 0; out.push({v: v, f: (v - curMin) / span, a: kept ? 1 : 1 - sm(t / 0.67), p: kept ? 2 : 1 - t}); });
     b.forEach(function(v){ if (ka.indexOf(String(v)) < 0) out.push({v: v, f: (v - curMin) / span, a: sm((t - 0.33) / 0.67), p: t}); });
@@ -563,7 +573,7 @@
     o = o || {}; min = +min || 0; max = +max || 0;
     const n = o.n || 4, px = o.px || 0, span = Math.max(1e-9, max - min), bottom = !!o.bottom;
     const sm = function(x){ x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-    const target = {}; slideShown(min, max, n, px, bottom).forEach(function(v){ target[String(v)] = true; });
+    const target = {}; slideShown(min, max, n, px, bottom, o.whole).forEach(function(v){ target[String(v)] = true; });
     const now = (window.performance && performance.now()) || Date.now();
     const live = !DD._noAnim && !(DD.anim && DD.anim.on === false);
     const moved = st.min !== undefined && (st.min !== min || st.max !== max);
@@ -850,7 +860,7 @@
     root = root || document.body;
     patchCanvas();
     DD.translate(root);
-    const mine = function(el){ return root === document.body || (el.nodeType === 1 && /(^|\s)(dd|ddp)-/.test(el.className || '')); };
+    const mine = function(el){ return root === document.body || (el.nodeType === 1 && /(^|\s)(dd|ddp)-/.test((el.getAttribute && el.getAttribute('class')) || '')); };
     new MutationObserver(function(list){
       list.forEach(function(m){
         if (m.type === 'attributes'){ trAttrs(m.target); return; }
@@ -1221,6 +1231,12 @@
     const h = String(hex).replace('#', '');
     return [0, 2, 4].map(function(o){ return parseInt(h.substr(o, 2), 16) || 0; }).join(',');
   }
+  DD.hexRgba = function(hex, a){
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  };
   let grainUrl = {};
   function grainTile(dark, k){
     const key = dark + ':' + k;
@@ -1557,7 +1573,8 @@
   DD.fitCanvas = function(cv, g){
     const rawD = window.devicePixelRatio || 1;
     const d = DD.isTouch() ? Math.min(rawD, 2) : rawD;
-    if (cv._ddFit && !cv._ddDirty && cv._ddFit.d === d && cv.width === cv._ddFit.cw && cv.height === cv._ddFit.ch){
+    if (cv._ddFit && !cv._ddDirty && cv._ddFit.d === d && cv.width === cv._ddFit.cw && cv.height === cv._ddFit.ch
+        && Math.abs((cv.offsetWidth || 0) - cv._ddFit.w) <= 1 && Math.abs((cv.offsetHeight || 0) - cv._ddFit.h) <= 1){
       const F = cv._ddFit;
       g.setTransform(F.sx, 0, 0, F.sy, 0, 0);
       return {w: F.w, h: F.h, dpr: d};
@@ -1565,12 +1582,18 @@
     const B = DD.boxOf(cv), r = B.r, s = B.s, w = B.w, h = B.h;
     if (!cv._ddPx && window.ResizeObserver){
       cv._ddPx = {};
-      const ro = new ResizeObserver(function(es){
-        cv._ddDirty = true;
-        const e = es[es.length - 1], b = e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
-        if (b) cv._ddPx = {w: b.inlineSize, h: b.blockSize, d: window.devicePixelRatio || 1};
-      });
-      try { ro.observe(cv, {box: 'device-pixel-content-box'}); } catch (e) { ro.observe(cv); }
+      if (!DD._fitRo){
+        DD._fitRo = new ResizeObserver(function(es){
+          for (let i = 0; i < es.length; i++){
+            const e = es[i], t = e.target;
+            if (!t.isConnected){ DD._fitRo.unobserve(t); t._ddPx = null; t._ddFit = null; t._ddDirty = true; continue; }
+            t._ddDirty = true;
+            const b = e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
+            if (b) t._ddPx = {w: b.inlineSize, h: b.blockSize, d: window.devicePixelRatio || 1};
+          }
+        });
+      }
+      try { DD._fitRo.observe(cv, {box: 'device-pixel-content-box'}); } catch (e) { DD._fitRo.observe(cv); }
     }
     const p = cv._ddPx;
     let cw = Math.round(r.right * d) - Math.round(r.left * d), ch = Math.round(r.bottom * d) - Math.round(r.top * d);
@@ -1610,7 +1633,17 @@
       }
       frames.add(fn); DD.frame.kick();
     },
-    remove: function(fn){ frames.delete(fn); },
+    remove: function(fn){
+      frames.delete(fn);
+      rzLater.delete(fn);
+      fsMissed.delete(fn);
+      const el = fn && fn._el;
+      if (el && io){
+        let used = false;
+        frames.forEach(function(f){ if (f._el === el) used = true; });
+        if (!used){ io.unobserve(el); el._ddObs = false; }
+      }
+    },
     busy: function(){ return running; },
     // a chart's size watched in device pixels: a zoom (Ctrl + wheel, Anki's zoom) changes them without changing the
     // CSS size, and the canvas would keep its old resolution, its text stretched and blurred
@@ -1713,7 +1746,7 @@
         if (a === lastA) return;
         lastA = a;
         // the linked charts follow at once too
-        DD._noAnim = true; try { api.set(a, a + span); if (api.onChange) api.onChange(api.get() || [a, a + span]); } finally { DD._noAnim = false; }
+        DD.noAnim(function(){ api.set(a, a + span); if (api.onChange) api.onChange(api.get() || [a, a + span]); });
       }
       function up(ev){
         if (ev.pointerId !== e.pointerId) return;
@@ -1734,7 +1767,7 @@
       const step = api.step ? Math.max(1, api.step(span)) : 1;
       let a = Math.round((frac * n - span / 2) / step) * step;
       a = Math.max(0, Math.min(n - span, a));
-      DD._noAnim = true; try { api.set(a, a + span); if (api.onChange) api.onChange(api.get() || [a, a + span]); } finally { DD._noAnim = false; }
+      DD.noAnim(function(){ api.set(a, a + span); if (api.onChange) api.onChange(api.get() || [a, a + span]); });
     });
     // 2-finger pinch-to-zoom on the chart canvas (never interferes with 1-finger vertical page scroll)
     const cv = plot.querySelector('canvas');
@@ -1764,7 +1797,7 @@
         if (span >= p.n * 0.97){
           if (p.last !== 'full'){
             p.last = 'full';
-            DD._noAnim = true; try { api.set(null); } finally { DD._noAnim = false; }
+            DD.noAnim(function(){ api.set(null); });
           }
           return;
         }
@@ -1773,7 +1806,7 @@
         const b = a + span, key = a + ':' + b;
         if (p.last === key) return;
         p.last = key;
-        DD._noAnim = true; try { api.set(a, b); } finally { DD._noAnim = false; }
+        DD.noAnim(function(){ api.set(a, b); });
       }, {passive: false});
       const endPinch = function(){
         if (!p) return;

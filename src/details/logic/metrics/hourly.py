@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Deep Dive Stats contributors
-from ....utils import excluded_days_clause
+from ....utils import excluded_days_clause, home_deck_sql, revlog_ms_sql
 from aqt import mw
 from .. import Period
 from ..history_provider import HistoryProvider
@@ -15,11 +15,14 @@ class HourlyDataProvider:
         Fetches review counts and success rates grouped by hour of the day.
         Returns: {hour: {"total": count, "correct": count}} for hours 0-23
         """
+        home = home_deck_sql()
+        rev_ms = revlog_ms_sql()
         if is_deleted:
-            did_limit = "AND (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END) IS NULL"
+            did_limit = f"AND {home} IS NULL"
         else:
             did_limit = HistoryProvider._get_did_limit(addon_config, deck_id)
 
+        card_limit = did_limit
         if not filtered:  # the reviews of filtered decks (revlog type 3) left out: Include Filtered off
             did_limit += " AND revlog.type != 3"
 
@@ -33,16 +36,16 @@ class HourlyDataProvider:
         eff_end_ms = end_ms if (end_ms > 0 and (time_span != Period.TOTAL or override_end_ms is not None)) else 0
         time_limit = ""
         if start_ms > 0:
-            time_limit += f" AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}"
+            time_limit += f" AND {rev_ms} >= {start_ms}"
         if eff_end_ms > 0:
-            time_limit += f" AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {eff_end_ms}"
+            time_limit += f" AND {rev_ms} < {eff_end_ms}"
 
         # Summed in SQLite by slot of 15 minutes (an integer division), each slot's local hour read in Python: a
         # few thousand slots instead of a local time made for every review (strftime 'localtime' on ~100,000 rows
         # was most of the ~110 ms Deep Dive's opening waited for on the UI thread). 15 minutes: a slot lies in
         # one local hour for every time zone (offsets of :30 and :45 too), daylight saving time included.
         query = f"""
-            SELECT (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) / 900000 AS slot,
+            SELECT {rev_ms} / 900000 AS slot,
                    COUNT(*),
                    SUM(CASE WHEN revlog.ease > 1 THEN 1 ELSE 0 END)
             FROM revlog
@@ -56,7 +59,7 @@ class HourlyDataProvider:
         try:
             import datetime
 
-            if did_limit_has_no_cards(did_limit):
+            if did_limit_has_no_cards(card_limit):
                 rows = []
             else:
                 rows = _by_offset_period(did_limit + " " + excluded_days_clause(), start_ms=start_ms, end_ms=eff_end_ms)

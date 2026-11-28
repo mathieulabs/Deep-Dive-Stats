@@ -83,6 +83,9 @@ def _patch():
 def install():
     _patch()
     gt.restore_after_crash()
+    if _state.get("installed"):
+        return
+    _state["installed"] = True
     from aqt import gui_hooks
 
     gui_hooks.state_did_change.append(lambda new_state, _old: new_state == "deckBrowser" or stop())
@@ -107,7 +110,7 @@ def running():
     return _state["running"]
 
 
-def start(force=False):
+def start(force=False, _tries=0):
     """The tour on the deck list (force: from the menu, even if it was seen)."""
     from . import pinned
 
@@ -118,14 +121,15 @@ def start(force=False):
     if _state["running"] or (not force and gt._is_done()):
         return False
     if getattr(mw, "state", None) != "deckBrowser":
+        if _tries >= 3:
+            return False
         mw.moveToState("deckBrowser")
-        QTimer.singleShot(1200, lambda: start(force))
+        QTimer.singleShot(1200, lambda: start(force, _tries + 1))
         return True
     try:
         gt._refresh_layout_scenes()
         _state["running"] = True
         gt._mark_done()
-        gt._pause_warmup(True)
         _watch_windows(True)
         prewarm()
         pinned.eval_block("DDP.tour && DDP.tour(%s)" % pinned.json_for_page(payload()))
@@ -176,7 +180,6 @@ def h_end(_wid=None):
     _watch_windows(False)
     _drop_gallery()
     _drop_settings()
-    gt._pause_warmup(False)
     gt._end_demo()
     return True
 
@@ -367,6 +370,14 @@ def _drop_settings(keep_shot=False):
         _set["shot"] = None
         _set["id"] = None
     if page is not None:
+        try:
+            page.bridge.close()
+        except Exception:
+            pass
+        try:
+            page.webview.cleanup()
+        except Exception:
+            pass
         try:
             page.deleteLater()
         except RuntimeError:

@@ -88,8 +88,6 @@ class ContextMixin:
         # Parent decks are stored by string name in cache.
         lookup_id = resolve_lookup_id(instance, deck_id, cfg=cfg)
 
-        deck_cache = instance.cache.get(lookup_id, {})
-
         cache_key = resolve_cache_key(
             range_type,
             custom_days=custom_days,
@@ -98,13 +96,17 @@ class ContextMixin:
             end_date_str=end_date_str,
         )
 
-        ctx = deck_cache.get(cache_key)
-        if ctx and range_type != Period.TOTAL and _ends_before_today(ctx, range_type, cfg, custom_days, custom_type,
-                                                                     start_date_str, end_date_str):
+        with instance._lock:
+            deck_cache = instance.cache.get(lookup_id, {})
+            ctx = deck_cache.get(cache_key)
+        if ctx and _ends_before_today(ctx, range_type, cfg, custom_days, custom_type,
+                                      start_date_str, end_date_str):
             # Built on an earlier day (before the rollover, or loaded from disk): its window ends a
             # day (or more) ago, so a deck read from it showed another range than a deck sliced
-            # today. It is sliced again from TOTAL below.
-            deck_cache.pop(cache_key, None)
+            # today. Re-slice/re-densify from TOTAL below (keeping TOTAL itself as the source).
+            if range_type != Period.TOTAL:
+                with instance._lock:
+                    deck_cache.pop(cache_key, None)
             ctx = None
         # Charts need the TOTAL context dense to draw gaps; a sparse cached one is not reused.
         if ctx and ctx.get("is_dense", True):
@@ -114,7 +116,8 @@ class ContextMixin:
         if not allow_slow_ops:
             return None
 
-        total_ctx = deck_cache.get(Period.TOTAL)
+        with instance._lock:
+            total_ctx = deck_cache.get(Period.TOTAL)
         if not total_ctx:
             log_debug(f"[CACHE] TOTAL cache MISS for deck {deck_id} - cannot slice {range_type}", tag="CACHE")
             return None
@@ -379,7 +382,10 @@ class ContextMixin:
             )
             result_ctx["retention_data"] = build_retention_series(oldest_first, count_default=0)
 
-            deck_cache[cache_key] = result_ctx
+            with instance._lock:
+                # Only cache if TOTAL was not replaced concurrently by a delta merge
+                if deck_cache.get(Period.TOTAL) is total_ctx:
+                    deck_cache[cache_key] = result_ctx
 
             return result_ctx
         except Exception as e:

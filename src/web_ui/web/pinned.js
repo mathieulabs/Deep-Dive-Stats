@@ -7,6 +7,7 @@
   const DD = window.DD;
   const DDP = window.DDP = {};
   const COL = 220, SP = 10;  // column width, spacing
+  function widEl(id, pre){ return S && S.root && S.root.querySelector((pre || '') + '[data-wid="' + CSS.escape(String(id)) + '"]'); }
   // the widths and heights of a widget with no saved size
   const DEF_W = {card_counts: 220, todays_retention: 220}, DEF_H = {text_label: 44};  // the ring charts small (their legend behind its icon); a text line before its text: its least height
   // the heatmap's height for a width (with its legend), with the header row of
@@ -74,6 +75,8 @@
   function setTheme(root, theme){
     DD.theme = theme;
     Object.keys(theme.css || {}).forEach(function(k){ root.style.setProperty('--dd-' + k, theme.css[k]); });
+    // the dialogs (dialogs.js) go over the whole page, out of the block: its colours given to them
+    DD.dialogVars = function(){ const o = {}; Object.keys((DD.theme && DD.theme.css) || {}).forEach(function(k){ o['--dd-' + k] = DD.theme.css[k]; }); return o; };
     document.body.classList.toggle('dd-light', !theme.is_dark);
     DD.__push('theme', theme);
   }
@@ -117,7 +120,7 @@
     const sized = items.map(function(it){
       let w;
       if (it.fixed) w = Math.max(1, Math.min(W, it.w));
-      else { const span = Math.max(1, Math.min(cols, Math.floor((it.w + SP + cw + SP - 1) / (cw + SP)))); w = span * cw + (span - 1) * SP; }
+      else { const span = Math.max(1, Math.min(cols, Math.round((it.w + SP) / (cw + SP)))); w = span * cw + (span - 1) * SP; }
       return {it: it, w: w, h: it.h};
     });
     const rows = []; let cur = [], rw = 0, rh = 0;
@@ -475,6 +478,7 @@
     return out;
   }
   function teardownExcept(kept){
+    if (S && S._fsClose) S._fsClose();
     S.insts.forEach(function(i){ if (kept.indexOf(i) >= 0) return; try { if (i && i.destroy) i.destroy(); } catch (e) {} });
     Object.keys(zoomed).forEach(function(k){ if (!(S.keep0 && S.keep0[k])) delete zoomed[k]; });
     S.root.innerHTML = '';
@@ -735,7 +739,7 @@
       // opened from the header's "..." (its pills with no room, dd-core watchStat): those pills first, in this menu
       const pre = head && head._ddPre; if (pre) delete head._ddPre;
       DDP.curWid = wid; menuAt = [r.left, r.bottom];
-      DDP.call('menu', {id: wid, own: true, deck: S.boot.deck, zoom: Object.keys(zoomed)}).then(function(res){
+      DDP.call('menu', {id: wid, own: true, deck: S.boot.deck, zoom: linkableZoomIds()}).then(function(res){
         // (its windows, Edit Searches...: a pill of their own, and in the right click)
         let items = xo ? DD.optItems(xo).filter(function(it, i){ return xo.items[i][4] !== 'action'; }) : [];
         // First Answer Retention: the cards counted (as its header's pill) and what the ring shows (pie.js)
@@ -791,7 +795,7 @@
       return DD.call('set_setting', {section: type, key: key, value: value}).then(function(){
         return DDP.call('data', {id: wid, deck: S && S.boot ? S.boot.deck : null});
       }).then(function(data){
-        const el = S && S.root.querySelector('[data-wid="' + wid + '"]'), d = el && el._ddp;
+        const el = widEl(wid), d = el && el._ddp;
         if (!d || !d.inst || !data) return;
         const js = JSON.stringify(data); if (js === d.dataJs) return;
         const old = d.dataJs ? JSON.parse(d.dataJs) : undefined; d.dataJs = js;
@@ -831,7 +835,7 @@
       // a Time Machine: its Day Slider (the page's own entry), before the menu's last group
       const mi = t._ddp && t._ddp.inst && t._ddp.inst.machine;
       if (mi) DDP.curWid = t.dataset.wid;
-      DDP.call('menu', {id: t.dataset.wid || t.dataset.key, x: ev.clientX, y: ev.clientY, deck: S.boot.deck, zoom: Object.keys(zoomed)}).then(function(r){
+      DDP.call('menu', {id: t.dataset.wid || t.dataset.key, x: ev.clientX, y: ev.clientY, deck: S.boot.deck, zoom: linkableZoomIds()}).then(function(r){
         if (mi && r && r.items){ const it = r.items.slice(), s = it.lastIndexOf('sep'); it.splice(s < 0 ? it.length : s, 0, 'sep', ['__dslider', 'Day Slider', mi.on(), null, true]); r = Object.assign({}, r, {items: it}); }
         // the chart's own windows (Edit Searches...: an action of its header's options icon) right under Settings
         const hd = t.querySelector && t.querySelector('.dd-head'), xo = hd && hd._ddOpt;
@@ -1050,10 +1054,14 @@
     };
     const held = !!(from && pre && pre.cards && pre.cards.length);
     if (pre && pre.cards && pre.cards.length) mount(pre, true);
+    const updateStats = function(spec){
+      DD._calm = 'pin';
+      try { inst.update(spec); } finally { DD._calm = false; }
+    };
     el._ddpStats = function(){  // a settings dialog's live preview: the cards with its settings
       DDP.call('stats', {ids: ids, deck: boot.deck}).then(function(spec){
         if (!spec || !spec.cards) return;
-        if (inst){ inst.setTheme(DD.theme); inst.update(spec); } else mount(spec);
+        if (inst){ inst.setTheme(DD.theme); updateStats(spec); } else mount(spec);
         DDP.relayout && DDP.relayout();
       }).catch(function(){});
     };
@@ -1062,7 +1070,7 @@
       if (inst){
         if (!held && JSON.stringify(spec) === JSON.stringify(pre)) return;
         if (intro()){ inst.destroy(); mount(spec); }  // still at zero: its intro counts up to the new values
-        else inst.update(spec);  // the values roll to the new ones
+        else updateStats(spec);  // the values roll to the new ones
       }
       else mount(spec);
     }).catch(function(e){ DD.log('pinned stats: ' + (e && e.message || e)); });
@@ -1200,14 +1208,13 @@
     statFx(S.root, p.stat_fx);
     let relay = false;
     Object.keys(p.looks || {}).forEach(function(id){
-      const el = S.root.querySelector('[data-wid="' + id + '"]');
+      const el = widEl(id);
       if (el){ applyLook(el, p.looks[id]); if (syncHeatmapSize(el, el._ddp, p.opts && p.opts[id])) relay = true; }
     });
     // only the charts whose options changed, redrawn at once (no transition for each step of a slider)
-    DD._noAnim = true;
-    try {
+    DD.noAnim(function(){
       Object.keys(p.opts || {}).forEach(function(id){
-        const el = S.root.querySelector('[data-wid="' + id + '"]'), d = el && el._ddp;
+        const el = widEl(id), d = el && el._ddp;
         if (!d || !d.inst || !d.inst.setOptions) return;
         const o = Object.assign({}, p.opts[id]); delete o.mode; delete o.today; delete o.logical_today;  // its view stays
         const js = JSON.stringify(o);
@@ -1216,22 +1223,21 @@
         d._pvOpts = js;
         try { d.inst.setOptions(o); if (syncHeatmapSize(el, d, o)) relay = true; } catch (e) {}
       });
-    } finally { DD._noAnim = false; }
+    });
     if (relay && DDP.relayout) DDP.relayout();
     S.root.querySelectorAll('.dd-sc-host').forEach(function(h){ if (h.parentNode && h.parentNode._ddpStats) h.parentNode._ddpStats(); });
   };
   // the heatmap's right-click Color...: its live preview, on every heatmap that reads the shared colors
   DDP.heatmapPalette = function(p){
     if (!S || !p) return;
-    DD._noAnim = true;
-    try {
+    DD.noAnim(function(){
       S.root.querySelectorAll('[data-wid]').forEach(function(el){
         const d = el._ddp;
         if (!d || !d.w || d.w.type !== 'heatmap' || !d.inst || !d.inst.setOptions) return;
         d.w.options = Object.assign(d.w.options || {}, p);
         try { d.inst.setOptions(p); } catch (e) {}
       });
-    } finally { DD._noAnim = false; }
+    });
   };
   // card_chips._Chip: the period ("Past Month") and the deck it reads, right after the title
   function chips(head, w){
@@ -1239,7 +1245,7 @@
     if (w.search_query){
       const f = document.createElement('span');
       f.className = 'ddp-chip ddp-flt-chip';
-      f.title = 'Search filter: ' + w.search_query + ' (click to edit)';
+      f.title = DD.t('Search filter: {query} (click to edit)', {query: w.search_query});
       f.addEventListener('mousedown', function(ev){ ev.stopPropagation(); });
       f.addEventListener('click', function(ev){
         ev.stopPropagation();
@@ -1284,6 +1290,8 @@
   const EXP = {};     // widget id -> true | 'busy' when temporarily zoomed out past its saved time span
   let zbusy = false;
   function dateOf(label){ if (label == null) return null; const t = Date.parse(String(label)); return isNaN(t) ? null : t; }
+  function linkableZoom(e){ return !!(e && e.z && (dateOf(e.z.label(0)) != null || (e.w && AZ[e.w.id]))); }
+  function linkableZoomIds(){ return Object.keys(zoomed).filter(function(id){ return linkableZoom(zoomed[id]); }); }
   function indexRange(z, d0, d1){
     let first = null, last = null;
     for (let i = 0, n = z.count(); i < n; i++){
@@ -1302,7 +1310,7 @@
     const card = e.btn.closest('[data-wid]'); if (card && DDP.placeMore) DDP.placeMore(card);
   }
   function inView(id){
-    const el = S && S.root && S.root.querySelector('[data-wid="' + id + '"]');
+    const el = widEl(id);
     if (!el) return false;
     const r = el.getBoundingClientRect();
     return r.height > 0 && r.bottom > 4 && r.top < window.innerHeight - 4;
@@ -1323,7 +1331,7 @@
     try {
       Object.keys(zoomed).forEach(function(id){
         if (id === srcId) return;
-        const e = zoomed[id]; if (e.unlinked) return;
+        const e = zoomed[id]; if (e.unlinked || !linkableZoom(e)) return;
         if (!range){ quiet(id, function(){ if (AZ[id]) leaveAdaptive(e, false); else if (e.z.get()) e.z.set(null); }); showReset(e); return; }
         if (AZ[id]) return;
         const span = indexRange(e.z, d0, d1); if (!span) return;
@@ -1398,13 +1406,19 @@
       (stale.length ? restore(stale) : Promise.resolve([])).then(function(more){ show(r.concat(more)); });
     }).catch(function(){});
   }
+  // a dialog Python asks for (pinned.py ask_page): shown in the page (dialogs.js), its answer sent back (null: cancelled)
+  DDP.dialog = function(token, kind, p){
+    const answer = function(v){ DDP.call('dialog_answer', {token: token, value: v == null ? null : v}).catch(function(){}); };
+    if (!DD.openDialog){ answer(null); return; }
+    DD.openDialog(kind, p).then(answer, function(){ answer(null); });
+  };
   DDP.setUnlinked = function(map){ Object.keys(zoomed).forEach(function(id){ zoomed[id].unlinked = !!(map || {})[id]; }); if (S) S.boot.unlinked = map || {}; };
 
   // ---- adaptive zoom (as in the Deep Dive, app.js): a zoom down to 2 days
   // switches Activity / Retention / Added and the charts of answers by day (providers.AZ_METRICS) to 10-minute bins over
   // those days, zooming from the held picture of the days; out of the whole 10-minute view (wheel) or the reset arrow
   // brings the days back ----
-  const AZT = {activity: 1, retention: 1, added: 1, ratings: 1, forgotten: 1, review_speed: 1, introduced: 1, resets: 1}, AZ = {};
+  const AZT = ZF.AZT, AZ = {};
   function adaptiveCan(e, range){ return !!AZT[e.w.type] && !AZ[e.w.id] && ZF.canAdapt(e.z, range); }
   function swapPictured(e, data, range, alignRight, wa, wb, held){ ZF.swapPictured(e.z, data, range, alignRight, wa, wb, held, true); }
   function tryAdaptive(e, range, held){
@@ -1426,9 +1440,9 @@
     const held = ZF.holdShown(e.z, e.dots);
     dotsToBars(e, true);
     ZF.holdNow(e.z, held);
-    delete AZ[e.w.id]; e.azSeq = (e.azSeq || 0) + 1;
+    delete AZ[e.w.id]; const seq = (e.azSeq = (e.azSeq || 0) + 1), curS = S;
     DDP.call('data', {id: e.w.id, deck: S ? S.boot.deck : null}).then(function(d){
-      if (AZ[e.w.id] || !d){ if (held) held.end(); return; }
+      if (AZ[e.w.id] || e.azSeq !== seq || S !== curS || !d){ if (held) held.end(); return; }
       const W = ZF.leaveWindows(ZF.labelsOf(e.w.type, d), az.first, az.last, e.z, toWider);
       swapPictured(e, d, W.range, az.alignRight, W.wa, W.wb, held);
       e.last = W.range; showReset(e);
@@ -1482,7 +1496,7 @@
     if (!z || !z.count || z.count() < 1) return;
     const first = z.label(0), last = z.label(z.count() - 1);
     const targets = e.unlinked ? [e] : Object.keys(zoomed).map(function(id){ return zoomed[id]; }).filter(function(o){
-      return o && !o.unlinked && o.w && o.w.span && o.w.span[0] !== -1 && !EXP[o.w.id];
+      return o && !o.unlinked && linkableZoom(o) && o.w && o.w.span && o.w.span[0] !== -1 && !EXP[o.w.id];
     });
     if (targets.indexOf(e) < 0) targets.unshift(e);
     targets.forEach(function(o){ EXP[o.w.id] = 'busy'; });
@@ -1538,7 +1552,7 @@
     };
     z.onOutLimit = function(){
       if (AZ[w.id]) leaveAdaptive(e, true);
-      else if (!EXP[w.id] && w.span && w.span[0] !== -1) expandPinnedBeyondSpan(e);
+      else if (!EXP[w.id] && linkableZoom(e) && w.span && w.span[0] !== -1) expandPinnedBeyondSpan(e);
     };
     z.canOutLimit = function(){ return !!AZ[w.id]; };  // the zoom bar's minus, in the hours of a zoom under two days
     showReset(e);
@@ -1829,7 +1843,7 @@
   // a line of graphs / texts
   function chartTarget(id, sec, x, y){
     const b = sec.box, others = b.items.filter(function(it){ return it.wid !== id; });
-    const srcEl = S.root.querySelector('[data-wid="' + id + '"]'); if (!srcEl) return null;
+    const srcEl = widEl(id); if (!srcEl) return null;
     const src = itemOf(srcEl); const srcW = src ? src.it.pw : srcEl.offsetWidth, srcH = src ? src.it.ph : srcEl.offsetHeight;
     const lx = x - sec.r.x, W = b.el.clientWidth, cw = b.el._cw || COL;
     // the empty part of the line (left / right of its widgets, with room): free_spot
@@ -1933,13 +1947,15 @@
       lines.push({b: b, top: r.y, bottom: r.y + r.h, right: right, lastId: null});
     });
     if (!lines.length) return null;
-    const W = S.root.clientWidth, near = function(right){ return right - 70 <= x && x <= right + 34; };
+    const W = S.root.clientWidth, near = function(right){ return right - 28 <= x && x <= right + 34; };
     const px = function(right){ return Math.min(right + 6, W - 22); };
     for (const l of lines){
-      if (l.top <= y && y <= l.bottom && near(l.right)){
+      const midY = (l.top + l.bottom) / 2;
+      const halfY = Math.min((l.bottom - l.top) / 2, 48);
+      if (Math.abs(y - midY) <= halfY && near(l.right)){
         const t = (l.multi && l.lastId) ? {kind: 'after', id: l.lastId, family: l.b.fam, box: l.b.num, row: 0}
           : {kind: 'end', family: l.b.fam, box: l.b.num, row: 0};
-        return {t: t, x: px(l.right), y: (l.top + l.bottom) / 2 - 10};
+        return {t: t, x: px(l.right), y: midY - 10};
       }
     }
     const ordered = lines.slice().sort(function(a, b){ return a.top - b.top; });
@@ -1984,7 +2000,7 @@
   // it), the theme's background, an "x" at the top right (Esc closes); its place is kept meanwhile ----
   DDP.fullscreen = function(wid){
     if (!S) return;
-    const card = S.root.querySelector('.ddp-card[data-wid="' + wid + '"]'); if (!card || card.classList.contains('ddp-fs')) return;
+    const card = widEl(wid, '.ddp-card'); if (!card || card.classList.contains('ddp-fs')) return;
     const f = itemOf(card), ph = document.createElement('div');
     ph.style.cssText = card.style.cssText; ph.className = 'ddp-fs-slot';
     card.parentNode.insertBefore(ph, card);
@@ -2029,12 +2045,13 @@
       unwatch = DD.rot.upagain(function(){ if (!DD.rot.active() && DD.rot.wanted(type)) set(true); });
     }
     function close(){
+      if (S && S._fsClose === close) S._fsClose = null;
       if (unwatch){ unwatch(); unwatch = null; }
       if (turn && DD.rot.active()) DD.rot.off();
       if (ro){ ro.disconnect(); ro = null; } card._fsFit = null;
       document.removeEventListener('keydown', key, true);
       card.classList.remove('ddp-fs'); card.style.cssText = saved;
-      ph.parentNode.insertBefore(card, ph); ph.remove(); win.remove();
+      if (ph.parentNode) ph.parentNode.insertBefore(card, ph); ph.remove(); win.remove();
       if (f) f.it.fs = false;
       DDP.relayout(); if (DD.frame) DD.frame.kick();
       // a mode switched while fullscreen: the pinned card takes the height of the new mode
@@ -2048,6 +2065,7 @@
       }
     }
     function key(ev){ if (ev.key === 'Escape'){ ev.stopPropagation(); close(); } }
+    S._fsClose = close;
     document.addEventListener('keydown', key, true); x.onclick = close;
     if (DD.frame) DD.frame.kick();
   };
@@ -2079,19 +2097,16 @@
       if (op || ev.buttons) return;
       if (DD.isTouch && DD.isTouch()){ if (marks){ marks.grip.style.display = 'none'; marks.gh.style.display = 'none'; marks.plus.style.display = 'none'; } return; }
       const p = toRoot(ev), M = markEls();
-      // resize edges
+      // the sizes read first, the styles written after: one layout per mouse move, not one per write
       const card = ev.target.closest && ev.target.closest('.ddp-card[data-wid]');
       const f = card ? itemOf(card) : null, mode = f ? borderAt(f.it, ev.clientX, ev.clientY) : null;
-      if (card) card.style.cursor = mode ? CURSOR[mode] : '';
-      // the space between two boxes
       const g = !card ? gapHandleAt(p.x, p.y) : null;
+      const gp = gripAt(p.x, p.y);
+      const pt = !mode ? plusTarget(p.x, p.y) : null;
+      if (card) card.style.cursor = mode ? CURSOR[mode] : '';
       if (g){ place(M.gh, g.r); M.gh.dataset.key = g.key; M.gh.querySelector('b').style.left = Math.max(14, Math.min(g.r.w - 14, p.x - g.r.x)) + 'px'; M.gh.classList.remove('on'); }
       else M.gh.style.display = 'none';
-      // the grip of a box
-      const gp = gripAt(p.x, p.y);
       if (gp){ place(M.grip, {x: gp.x, y: gp.y, w: 16, h: 26}); M.grip._key = gp.key; } else M.grip.style.display = 'none';
-      // the "+"
-      const pt = !mode ? plusTarget(p.x, p.y) : null;
       if (pt){ place(M.plus, {x: pt.x, y: pt.y, w: 20, h: 20}); M.plus._t = pt.t; } else M.plus.style.display = 'none';
     });
     root.addEventListener('mouseleave', function(ev){
@@ -2133,7 +2148,7 @@
         const mode = lift ? ev.ddEdge : borderAt(f.it, ev.clientX, ev.clientY);
         if (mode){
           ev.preventDefault(); ev.stopPropagation();
-          op = {type: 'resize', f: f, mode: mode, x0: ev.clientX, y0: ev.clientY, w0: f.it.pw, h0: f.it.ph, minH: Math.max(50, f.it.def.type === 'heatmap' ? 60 : 200)};
+          op = {type: 'resize', f: f, mode: mode, x0: ev.clientX, y0: ev.clientY, w0: f.it.pw, h0: f.it.ph, origW: f.it.w, origH: f.it.h, origFixed: f.it.fixed, origWS: f.it.el.style.whiteSpace, minH: Math.max(50, f.it.def.type === 'heatmap' ? 60 : 200)};
           document.body.style.cursor = CURSOR[mode];
           return;
         }
@@ -2144,8 +2159,40 @@
       if (!lift && ev.target.closest('.dd-sc-more')) return;
       op = {type: 'pending', el: src, id: src.dataset.wid || src.dataset.key, x0: ev.clientX, y0: ev.clientY};
     }, true);
+    function finishOp(cancel){
+      if (!op || !S){ op = null; return; }
+      const o = op; op = null;
+      document.body.style.cursor = '';
+      if (o.type === 'gap'){
+        markEls().gh.classList.remove('on');
+        if (cancel){ o.b.el.style.marginBottom = o.s0 + 'px'; return; }
+        if (o.px != null && o.px !== o.s0) DDP.call('gap', {key: o.key, px: o.px}).catch(function(){});
+        return;
+      }
+      if (o.type === 'resize'){
+        if (!o.moved) return;
+        const it = o.f.it;
+        if (cancel){ it.w = o.origW; it.h = o.origH; it.fixed = o.origFixed; it.el.style.whiteSpace = o.origWS; DDP.relayout(); return; }
+        DDP.call('resize', {id: it.wid, w: Math.round(o.mode.indexOf('r') >= 0 ? it.pw : it.w), h: o.mode.indexOf('b') >= 0 ? Math.round(it.ph) : null}).catch(function(){});
+        return;
+      }
+      if (o.type === 'boxdrag'){
+        o.ghost.remove(); document.body.classList.remove('dd-dragging'); hideMarks(); dragRoom(false, false);
+        if (!cancel && o.target) DDP.call('drop', {cross: Object.assign({id: o.key}, o.target)}).catch(function(){});
+        return;
+      }
+      if (o.type !== 'drag') return;
+      dragRoom(false, false);
+      o.ghost.remove(); o.el.classList.remove('ddp-dragsrc'); document.body.classList.remove('dd-dragging');
+      const f = itemOf(o.el); if (f) f.it.dragSrc = false;
+      hideMarks();
+      const t = o.target; if (cancel || !t) { DDP.relayout(); return; }
+      const cross = Object.assign({id: o.id}, t); delete cross.bar; delete cross.spot; delete cross.line; delete cross.barX; delete cross.live; delete cross.stat;
+      DDP.call('drop', {cross: cross}).catch(function(){});
+    }
     window.addEventListener('mousemove', function(ev){
       if (!op || !S) return;
+      if (!(ev.buttons & 1)){ finishOp(true); return; }
       if (op.type === 'gap'){
         const px = Math.max(0, Math.min(200, Math.round((op.s0 + ev.clientY - op.y0) / 2) * 2));
         op.px = px; op.b.el.style.marginBottom = px + 'px';
@@ -2215,35 +2262,8 @@
         else showTarget(t);
       }
     });
-    window.addEventListener('mouseup', function(){
-      if (!op || !S){ op = null; return; }
-      const o = op; op = null;
-      document.body.style.cursor = '';
-      if (o.type === 'gap'){
-        markEls().gh.classList.remove('on');
-        if (o.px != null && o.px !== o.s0) DDP.call('gap', {key: o.key, px: o.px}).catch(function(){});
-        return;
-      }
-      if (o.type === 'resize'){
-        if (!o.moved) return;
-        const it = o.f.it;
-        DDP.call('resize', {id: it.wid, w: Math.round(o.mode.indexOf('r') >= 0 ? it.pw : it.w), h: o.mode.indexOf('b') >= 0 ? Math.round(it.ph) : null}).catch(function(){});
-        return;
-      }
-      if (o.type === 'boxdrag'){
-        o.ghost.remove(); document.body.classList.remove('dd-dragging'); hideMarks(); dragRoom(false, false);
-        if (o.target) DDP.call('drop', {cross: Object.assign({id: o.key}, o.target)}).catch(function(){});
-        return;
-      }
-      if (o.type !== 'drag') return;
-      dragRoom(false, false);
-      o.ghost.remove(); o.el.classList.remove('ddp-dragsrc'); document.body.classList.remove('dd-dragging');
-      const f = itemOf(o.el); if (f) f.it.dragSrc = false;
-      hideMarks();
-      const t = o.target; if (!t) { DDP.relayout(); return; }
-      const cross = Object.assign({id: o.id}, t); delete cross.bar; delete cross.spot; delete cross.line; delete cross.barX; delete cross.live; delete cross.stat;
-      DDP.call('drop', {cross: cross}).catch(function(){});
-    });
+    window.addEventListener('mouseup', function(){ finishOp(false); });
+    window.addEventListener('blur', function(){ if (op) finishOp(true); });
     root.addEventListener('dblclick', function(ev){
       if (!ev.target.closest('.ddp-gaphandle')) return;
       const key = markEls().gh.dataset.key; if (key) DDP.call('gap', {key: key, px: null}).catch(function(){});
@@ -2257,7 +2277,7 @@
   // of a line, pictures of the real right-click menu and period list with a pointer, a chart zooming, the grip.
   // =====================================================================================================
   // The overlay, pointer, picture, dots, keys and tween are DD.tourKit's (dd-core.js), shared with the Deep Dive's tour.
-  const TOUR_SCENE_MS = 2600, TOUR_PAD = 6, K = DD.tourKit;
+  const TOUR_PAD = 6, K = DD.tourKit;
   let T = null;
   function tourVis(el){ return K.rect(el, 20); }
   const tourUnite = K.unite;
@@ -2758,6 +2778,25 @@
       });
     } finally { zbusy = false; }
   }
+  // the share of the chart's width [from, to] the zoom demo drags across: a third of it, where most of the reviews
+  // are (Activity's days), else the middle
+  function tourZoomSpan(z){
+    let rows = null;
+    try { rows = z.rows ? z.rows() : null; } catch (e) { rows = null; }
+    const n = rows && rows.length, w = n ? Math.max(3, Math.round(n * 0.3)) : 0;
+    if (!n || n < 7) return [0.42, 0.72];
+    const val = function(r){ return r ? (+r.total || +r.count || +r.reviews || 0) : 0; };
+    let best = -1, at = 0, sum = 0;
+    for (let i = 0; i < n; i++){
+      sum += val(rows[i]); if (i >= w) sum -= val(rows[i - w]);
+      if (i >= w - 1 && sum >= best){ best = sum; at = i - w + 1; }  // the latest window when equal
+    }
+    if (!(best > 0)) return [0.42, 0.72];
+    // in the canvas, the plot sits between the two Y axes (up to ~15% each side on narrow cards with big numbers):
+    // a press on an axis starts no selection
+    const inPlot = function(f){ return 0.16 + 0.68 * f; };
+    return [inPlot(at / n), inPlot((at + w) / n)];
+  }
   function tourZoomDemo(){
     const run = function(){
       if (!T) return;
@@ -2768,21 +2807,25 @@
       tourResetZoom();
       const at = function(f){ const r = cv.getBoundingClientRect(); return {x: r.left + r.width * f, y: r.top + r.height * 0.55}; };
       const send = function(type, p, target){ (target || cv).dispatchEvent(new MouseEvent(type, {clientX: p.x, clientY: p.y, button: 0, buttons: type === 'mouseup' ? 0 : 1, bubbles: true})); };
-      let p = at(0.42); tourPtr(p.x, p.y);
+      // the part zoomed: the busiest third of the chart (a fixed 42-72% often fell on days without reviews, and the
+      // zoom then showed an empty chart)
+      const span = tourZoomSpan(z.e.z), f0 = span[0], f1 = span[1], STEPS = 14;
+      let p = at(f0); tourPtr(p.x, p.y);
       tourLater(function(){
-        p = at(0.42); send('mousedown', p);
+        p = at(f0); send('mousedown', p);
         let k = 0;
+        // a slow drag (about 0.6 s) and a short hold before letting go: the selection is seen being drawn
         const move = function(){
-          k++; const q = at(0.42 + (0.72 - 0.42) * k / 10); tourPtr(q.x, q.y); send('mousemove', q);
-          if (k < 10){ tourLater(move, 30); return; }
+          k++; const q = at(f0 + (f1 - f0) * k / STEPS); tourPtr(q.x, q.y); send('mousemove', q);
+          if (k < STEPS){ tourLater(move, 45); return; }
           tourLater(function(){
-            send('mouseup', at(0.72), window); tourPtr(0, 0, false);
+            send('mouseup', at(f1), window); tourPtr(0, 0, false);
             const took = !!z.e.z.get();
-            if (!took){ const n = z.e.z.count(), a = Math.floor(n * 0.42); z.e.z.set(a, Math.min(n, Math.max(a + 3, Math.floor(n * 0.72)))); }
+            if (!took){ const n = z.e.z.count(), a = Math.floor(n * f0); z.e.z.set(a, Math.min(n, Math.max(a + 3, Math.floor(n * f1)))); }
             tlog('zoom drag ' + (took ? 'taken by the chart' : 'NOT taken: zoomed directly') + ' range=' + JSON.stringify(z.e.z.get()));
             z.e.last = z.e.z.get(); showReset(z.e);
             tourLater(tourResetZoom, 1900);
-          }, 150);
+          }, 350);
         };
         tourLater(move, 40);
       }, 200);

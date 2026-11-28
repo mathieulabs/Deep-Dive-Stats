@@ -5,13 +5,12 @@ from aqt import gui_hooks, mw
 from aqt.qt import QAction, QTimer
 
 from .config import ConfigManager, dev_label
-from .qss import set_qss
 from .details.logic.logger import log_error
 from .details.logic.logger import log_swallowed
 from .i18n import tr
 
 
-# Where "Report a Bug" sends people. Replace with the project's GitHub issues page.
+# Where "Report a Bug" sends people: the public repo's issues.
 BUG_REPORT_URL = "https://github.com/mathieulabs/Deep-Dive-Stats/issues"
 
 
@@ -70,11 +69,7 @@ def register_hooks():
     from .details.logic import log_info
     from .const import CURRENT_VERSION
     import sys, platform
-    try:
-        from aqt.main import AnkiQt
-        anki_ver = AnkiQt.resizeEvent.__module__
-    except Exception:
-        anki_ver = "?"
+    anki_ver = "?"
     try:
         import aqt
         anki_ver = getattr(aqt, 'appVersion', '?')
@@ -112,6 +107,41 @@ def register_hooks():
     gui_hooks.profile_will_close.append(_close_dialog_for_profile_close)
     gui_hooks.profile_will_close.append(_discard_parked_dialog)
     gui_hooks.profile_will_close.append(_close_web_deep_dive_for_profile_close)
+    def _clear_profile_caches(*_args):
+        try:
+            from .config import clear_config_caches
+
+            clear_config_caches()
+        except Exception:
+            log_swallowed()
+        try:
+            from .web_ui import providers as _web_providers
+
+            _web_providers.clear_caches()
+        except Exception:
+            log_swallowed()
+        try:
+            from .details.logic.data.core import streaks as _streaks
+
+            _streaks._streak_cache.clear()
+            _streaks._all_streaks_cache.clear()
+        except Exception:
+            log_swallowed()
+        try:
+            from .details.logic.data.core import revlog_slices as _revlog_slices
+
+            _revlog_slices._BOUNDS_CACHE.clear()
+        except Exception:
+            log_swallowed()
+        try:
+            from .details.logic.data.time_view import static as _tv_static
+
+            _tv_static._TIME_VIEW_STATIC_CACHE.clear()
+            _tv_static._TIME_VIEW_STATIC_WARMING.clear()
+        except Exception:
+            log_swallowed()
+
+    gui_hooks.profile_will_close.append(_clear_profile_caches)
     # The language setting is per profile: the next profile reads its own.
     from . import i18n
 
@@ -135,14 +165,18 @@ def register_hooks():
         from .details.widgets.pinned.main_menu.manager import MainMenuWidgetManager
         MainMenuWidgetManager.instance().register_hooks()
 
-        # Onigiri hosts the pinned widgets on its own main screen (web_ui/onigiri.py).
-        from .web_ui import onigiri as onigiri_integration
+        # Onigiri hosts the pinned widgets on its own main screen (web_ui/onigiri.py); import lazily on profile open.
+        def _onigiri_profile_open():
+            from .web_ui import onigiri as onigiri_integration
 
-        gui_hooks.profile_did_open.append(onigiri_integration.on_profile_did_open)
+            onigiri_integration.on_profile_did_open()
+
+        gui_hooks.profile_did_open.append(_onigiri_profile_open)
 
     add_toolbar_action()
     gui_hooks.profile_did_open.append(apply_shortcut)
-    apply_shortcut()
+    if getattr(mw, "col", None) is not None:
+        apply_shortcut()
 
 
 def apply_shortcut(*_args):
@@ -173,7 +207,6 @@ def apply_shortcut(*_args):
 def add_toolbar_action():
     """Adds a button to the main menu bar to open Deep Dive."""
     from aqt.qt import QMenu
-    from .details.logic.history_cache import GlobalHistoryCache
 
     try:
         existing_action = getattr(mw, "_deep_dive_action", None)
@@ -272,17 +305,34 @@ def add_toolbar_action():
             log_swallowed()
 
         def on_reinit_done():
+            try:
+                from .web_ui import providers as _web_providers
+
+                _web_providers.clear_caches()
+            except Exception:
+                pass
+            if _web_deep_dive is not None:
+                try:
+                    if _web_deep_dive.isVisible():
+                        _web_deep_dive.bridge.push("refresh")
+                except RuntimeError:
+                    pass
+                except Exception:
+                    log_swallowed()
             if _current_dialog:
                 try:
                     _current_dialog.refresh_data()
                 except Exception:
                     pass
+        from .details.logic.history_cache import GlobalHistoryCache
+
         GlobalHistoryCache.clear_all_cache(callback=on_reinit_done)
 
     def on_troubleshooting():
         import os
         from .details.logic import DeepDiveLogger
         from .details.ui.theme.icons import get_svg_icon
+        from .qss import set_qss
         from aqt.qt import (QDialog, QVBoxLayout, QHBoxLayout, QTextEdit,
                             QPushButton, QLabel, QApplication, QMessageBox,
                             QSize, Qt, QTimer, QGridLayout)
@@ -687,16 +737,30 @@ def _close_dialog_for_profile_close(*_args):
 
 
 def _discard_parked_dialog(*_args):
-    global _parked_dialog, _parked_signature
+    global _parked_dialog, _parked_signature, _web_deep_dive
     dlg = _parked_dialog
     _parked_dialog = None
     _parked_signature = None
-    if dlg is None:
-        return
-    try:
-        dlg.deleteLater()
-    except RuntimeError:
-        pass
+    if dlg is not None:
+        try:
+            dlg.deleteLater()
+        except RuntimeError:
+            pass
+    wdlg = _web_deep_dive
+    if wdlg is not None:
+        try:
+            if not wdlg.isVisible():
+                _web_deep_dive = None
+                if hasattr(wdlg, "dispose"):
+                    wdlg.dispose()
+                wdlg.close()
+                wdlg.deleteLater()
+            else:
+                wdlg._reuse_signature = None
+        except RuntimeError:
+            _web_deep_dive = None
+        except Exception:
+            log_swallowed()
 
 
 def open_details_for(deck=None, period_range=None):
@@ -824,8 +888,15 @@ def _close_web_deep_dive_for_profile_close(*_args):
         log_swallowed()
 
 
+def _drop_idle_web_deep_dive(dlg):
+    global _web_deep_dive
+    if _web_deep_dive is dlg:
+        _web_deep_dive = None
+
+
 def open_web_deep_dive(fresh=False):
-    """The Deep Dive window. Closing it only hides it: reopened while nothing changed, it shows again as it was."""
+    """The Deep Dive window. Kept briefly hidden after closing on desktop (30 s) for instant reopen, then disposed
+    to free its Chromium webview memory (disposed immediately on Android/Kioku)."""
     global _web_deep_dive
     try:
         from .web_ui import tour
@@ -837,10 +908,15 @@ def open_web_deep_dive(fresh=False):
         sig = _web_signature()
         if dlg is not None:
             try:
-                dlg.isVisible()
+                if getattr(dlg, "_disposed", False):
+                    dlg = None
+                else:
+                    dlg.isVisible()
             except RuntimeError:
                 dlg = None  # already deleted
         if not fresh and dlg is not None and getattr(dlg, "_reuse_signature", None) == sig and sig is not None:
+            if hasattr(dlg, "_cancel_idle_dispose"):
+                dlg._cancel_idle_dispose()
             dlg.show()
             dlg.raise_()
             dlg.activateWindow()
@@ -855,6 +931,7 @@ def open_web_deep_dive(fresh=False):
                 pass
         _web_deep_dive = WebDeepDiveDialog(mw)
         _web_deep_dive._reuse_signature = sig
+        _web_deep_dive._on_idle_dispose = _drop_idle_web_deep_dive
         _web_deep_dive.show_when_ready()  # (seen once its page has painted)
     except Exception as e:
         log_error(f"Error opening Deep Dive: {e}")

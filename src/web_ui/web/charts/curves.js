@@ -388,7 +388,10 @@
           update: function(data){ chart.change(function(){ chart.setPayload(data); }); sync(); redraw(); },
           setOptions: function(o){ Object.assign(chart.options, o); redraw(); },
           setTheme: function(){ chart.colors = DD.theme.chart; redraw(); },
-          destroy: function(){ DD.frame.remove(frame); resizer.disconnect(); el.classList.remove('dd-tmb'); el.innerHTML = ''; },
+          destroy: function(){
+            DD.frame.remove(frame); resizer.disconnect(); el.classList.remove('dd-tmb'); el.innerHTML = '';
+            const b = ctx.head && ctx.head.querySelector('.dd-cv-out'); if (b) b.remove();
+          },
         };
       },
     };

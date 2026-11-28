@@ -179,24 +179,29 @@
           if (active !== T || T.gen !== g) return;
           DD.call('dd_tour_gallery').then(function(shots){
             if (active !== T || T.gen !== g) return;
-            const list = [];
+            let list = [];
             if (shots && shots.chart && shots.chart.pic) list.push(shots.chart);
             if (shots && shots.stat && shots.stat.pic) list.push(shots.stat);
             if (!list.length){
               if (++tries < 30) later(poll, 180);
               return;
             }
-            let idx = 0;
+            let idx = 0, rechecked = list.length >= 2;
             function next(){
               if (active !== T || T.gen !== g) return;
+              if (rechecked){
+                showShot(list[idx % list.length], list.length > 1 ? function(){ idx++; next(); } : null);
+                return;
+              }
+              rechecked = true;
               // Re-check once in case the stat shot finished slightly after the chart shot
               DD.call('dd_tour_gallery').then(function(fresh){
                 if (active !== T || T.gen !== g) return;
                 const cur = [];
                 if (fresh && fresh.chart && fresh.chart.pic) cur.push(fresh.chart);
                 if (fresh && fresh.stat && fresh.stat.pic) cur.push(fresh.stat);
-                const arr = cur.length ? cur : list;
-                showShot(arr[idx % arr.length], arr.length > 1 ? function(){ idx++; next(); } : null);
+                if (cur.length) list = cur;
+                showShot(list[idx % list.length], list.length > 1 ? function(){ idx++; next(); } : null);
               }).catch(function(){
                 showShot(list[idx % list.length], list.length > 1 ? function(){ idx++; next(); } : null);
               });
@@ -293,28 +298,34 @@
           z.inst.zoom.set(null);
         }
       };
-      T.cleanups.push(resetZoom);
-
+      let dragging = false, lastPt = null, startPt = null;
+      T.cleanups.push(function(){
+        if (dragging){ dragging = false; send('mouseup', startPt || lastPt || {x: 0, y: 0}, window); }
+        resetZoom();
+      });
       function cycle(){
         if (active !== T || T.gen !== g) return;
         const r = cv.getBoundingClientRect();
         if (r.width < 40 || r.height < 20) return;
         const at = function(f){ return {x: r.left + r.width * f, y: r.top + r.height * 0.52}; };
-        const p0 = at(0.38);
+        const p0 = startPt = at(0.38);
         setPtr(p0.x, p0.y, true);
         later(function(){
           if (active !== T || T.gen !== g) return;
+          dragging = true; lastPt = p0;
           send('mousedown', p0);
           let k = 0;
           function step(){
             if (active !== T || T.gen !== g) return;
             k++;
             const q = at(0.38 + (0.70 - 0.38) * k / 10);
+            lastPt = q;
             setPtr(q.x, q.y, true);
             send('mousemove', q);
             if (k < 10){ later(step, 32); return; }
             later(function(){
               if (active !== T || T.gen !== g) return;
+              dragging = false;
               send('mouseup', at(0.70), window);
               setPtr(0, 0, false);
               later(function(){

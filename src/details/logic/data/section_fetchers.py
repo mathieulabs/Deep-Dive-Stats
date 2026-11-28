@@ -84,7 +84,7 @@ def fetch_section_data(
 
     if section_type == "future_reviews":
         year = target_year if target_year is not None else (
-            range_type if isinstance(range_type, int) else datetime.now().year
+            range_type if isinstance(range_type, int) and range_type >= 1900 else datetime.now().year
         )
         return HistoryProvider.fetch_future_reviews(
             deck_id,

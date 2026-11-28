@@ -47,7 +47,10 @@ def adapter_from_cache(ghc, range_type, spark_precision, start_ms=None, end_ms=N
     bin_labels = []
     for i in range(bin_count):
         bin_start = start_ms + (i * bin_size_ms)
-        dt = datetime.fromtimestamp(bin_start / 1000)
+        try:
+            dt = datetime.fromtimestamp(bin_start / 1000)
+        except (OSError, OverflowError, ValueError):
+            dt = datetime(1970, 1, 1)
         if range_type in [Period.TODAY, Period.YESTERDAY]:
              lbl = dt.strftime("%H:%M")
         else:
@@ -66,8 +69,17 @@ def adapter_from_cache(ghc, range_type, spark_precision, start_ms=None, end_ms=N
     excluded_set = set(_ex_ids)
     from datetime import timedelta
     off_h = rollover_hour()
-    lb_date = (datetime.fromtimestamp(start_ms / 1000) - timedelta(hours=off_h)).strftime("%Y-%m-%d")
-    ub_date = (datetime.fromtimestamp((end_ms - 1) / 1000) - timedelta(hours=off_h)).strftime("%Y-%m-%d")
+    if start_ms <= 0:
+        lb_date = "0000-01-01"
+    else:
+        try:
+            lb_date = (datetime.fromtimestamp(start_ms / 1000) - timedelta(hours=off_h)).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, ValueError):
+            lb_date = "0000-01-01"
+    try:
+        ub_date = (datetime.fromtimestamp((end_ms - 1) / 1000) - timedelta(hours=off_h)).strftime("%Y-%m-%d")
+    except (OSError, OverflowError, ValueError):
+        ub_date = "9999-12-31"
 
     # Period.TOTAL from the cache is the source of truth for raw history
     for did in list(ghc.cache.keys()):
@@ -97,7 +109,7 @@ def adapter_from_cache(ghc, range_type, spark_precision, start_ms=None, end_ms=N
                 try:
                     # The Anki day starts at the rollover hour of its date, local time (midnight
                     # + N hours in ms would be an hour off on the day of a clock change).
-                    item_ms, day_number = _day_start_and_number(item["logical_date"], off_h)
+                    item_ms, day_number = _day_start_and_number(logical, off_h)
 
                     if start_ms <= item_ms < end_ms:
                         s_time += item.get("time_ms", 0)

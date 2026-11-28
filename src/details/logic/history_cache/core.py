@@ -89,11 +89,8 @@ class GlobalHistoryCacheCore:
             cls._instance._init_deferred_hook_installed = False
             cls._instance._save_timer = None
             cls._instance._last_profile = None  # Track last profile to detect real switches
-            cls._instance._deferred_warmup_timer = None
-            cls._instance._deferred_warmup_in_progress = False
             # The FSRS part of a first build, still running in the background.
             cls._instance._fsrs_pending = False
-            cls._instance._deferred_warmup_priority = []
             cls._instance._hier_cache_data = None
             cls._instance._hier_cache_invalidated = False
             cls._instance._hier_prewarm_scheduled = False

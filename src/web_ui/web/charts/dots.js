@@ -2,7 +2,6 @@
    "one dot per review" view. */
 (function(){
   'use strict';
-  const MARGIN_BOTTOM = 30;
   const outQuad = (t) => 1 - (1 - t) * (1 - t);
   const inOutQuad = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
   const outCubic = (t) => 1 - Math.pow(1 - t, 3);
@@ -202,9 +201,10 @@
       // Activity's font and ink: the bars' axes and these meet in the switches between them (DD.pictureZoom / sinkOut)
       const font = (DD.cu && DD.cu.AXIS_FONT) || '12px "Segoe UI",-apple-system,sans-serif';
       ctx.font = font;
-      const ys = yValues(st.mode), ymax = Math.max(1, ys.length ? Math.max.apply(null, ys) : 1);
+      function maxOf(arr){ let m = 1; for (let i = 0; i < arr.length; i++) if (arr[i] > m) m = arr[i]; return m; }
+      const ys = yValues(st.mode), ymax = maxOf(ys);
       const morph = (st.modeFrom && st.modeFrom !== st.mode) ? st.modeFrom : null, me = morph ? Math.max(0, Math.min(1, st.modeE)) : 1;
-      const ysF = morph ? yValues(morph) : null, ymaxF = morph ? Math.max(1, ysF.length ? Math.max.apply(null, ysF) : 1) : 1;
+      const ysF = morph ? yValues(morph) : null, ymaxF = morph ? maxOf(ysF) : 1;
       const text = ink(), grid = c.grid || 'rgba(128,128,128,0.25)';
       // the axes held back while a switch from the bars draws them (sinkOut): they come back as they were left
       const axesA = (st.axHold && performance.now() < st.axHold) ? 0 : Math.min(1, st.intro * 2.5);
@@ -298,7 +298,9 @@
     function yLabCount(mode, top, v){ return ((mode === 'reviews' || top >= 10) ? String(Math.round(v)) : v.toFixed(1)) + (mode === 'time' ? 's' : ''); }
     // the axes of the view for a picture zoom (dd-core DD.pictureZoom): its time window, the top of its numbers
     function axisInfo(){
-      const ys = yValues(st.mode), ymax = Math.max(1, ys.length ? Math.max.apply(null, ys) : 1), m = st.mode;
+      const ys = yValues(st.mode);
+      let ymax = 1; for (let i = 0; i < ys.length; i++) if (ys[i] > ymax) ymax = ys[i];
+      const m = st.mode;
       return {t0: st.v0, t1: st.v1, sub: true, marks: null, ymax: ymax, ykind: 'dots:' + m, ink: ink(), font: (DD.cu && DD.cu.AXIS_FONT) || '12px sans-serif', mt: MT,
         yfmt: function(v){ return yLab(m, v); }, yfmtCount: function(top, v){ return yLabCount(m, top, v); }};
     }
@@ -327,16 +329,20 @@
       if (st.press && (e.buttons & 1) && Math.abs(q[0] - st.press[0]) > 5){ st.dragX = q[0]; tip.style.display = 'none'; draw(); return; }
       const ev = nearest(q[0], q[1]);
       if (!ev){ tip.style.display = 'none'; st.tipIdx = null; return; }
-      const c = C(), d = new Date(ev[0]);
-      const head = d.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ', ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
-      const sw = st.breakdown ? '<span class="swatch" style="background:' + ((opts.color && opts.color(KIND[ev[3]])) || c[KIND[ev[3]]] || '#888') + '"></span>' : '';
-      tip.innerHTML = '<div class="row header">' + head + '</div><div class="row">' + sw + '<span class="lbl">' + KIND_NAMES[ev[3]] + '</span><span class="val">' + (ev[1] / 1000).toFixed(1) + 's</span></div>' +
-        '<div class="row"><span class="lbl">Answer</span><span class="val">' + (EASE_NAMES[ev[2]] || '?') + '</span></div>';
-      tip.style.background = DD.cu.rgba(c.tooltip_bg || '#18181b', c.is_dark ? 0.91 : 0.96);
-      tip.style.borderColor = c.tooltip_border || 'rgba(128,128,128,0.4)'; tip.style.color = c.text_secondary || '#888';
-      const hd = tip.querySelector('.row.header'); if (hd) hd.style.color = c.text_primary || '#fff';
-      tip.style.display = 'block';
-      let left = q[0] + 15, top = q[1] + 15; const tw = tip.offsetWidth, th = tip.offsetHeight;
+      if (st.tipIdx !== ev){
+        st.tipIdx = ev;
+        const c = C(), d = new Date(ev[0]);
+        const head = d.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) + ', ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+        const sw = st.breakdown ? '<span class="swatch" style="background:' + ((opts.color && opts.color(KIND[ev[3]])) || c[KIND[ev[3]]] || '#888') + '"></span>' : '';
+        tip.innerHTML = '<div class="row header">' + head + '</div><div class="row">' + sw + '<span class="lbl">' + KIND_NAMES[ev[3]] + '</span><span class="val">' + (ev[1] / 1000).toFixed(1) + 's</span></div>' +
+          '<div class="row"><span class="lbl">Answer</span><span class="val">' + (EASE_NAMES[ev[2]] || '?') + '</span></div>';
+        tip.style.background = DD.cu.rgba(c.tooltip_bg || '#18181b', c.is_dark ? 0.91 : 0.96);
+        tip.style.borderColor = c.tooltip_border || 'rgba(128,128,128,0.4)'; tip.style.color = c.text_secondary || '#888';
+        const hd = tip.querySelector('.row.header'); if (hd) hd.style.color = c.text_primary || '#fff';
+        tip.style.display = 'block';
+        st._tw = tip.offsetWidth; st._th = tip.offsetHeight;
+      }
+      let left = q[0] + 15, top = q[1] + 15; const tw = st._tw || tip.offsetWidth, th = st._th || tip.offsetHeight;
       if (left + tw > W) left = q[0] - tw - 15; if (left < 0) left = 2; if (top + th > H) top = H - th - 2; if (top < 0) top = 2;
       DD.tipAt(tip, left, top);
     });
@@ -366,14 +372,15 @@
       picture: picture,
       axisInfo: function(){ size(); return {ml: ML, mr: MR, ph: H - MB, ax: axisInfo()}; },
       // the axes left out for ms (a switch from the bars draws them meanwhile), then drawn again
-      holdAxes: function(ms){ st.axHold = performance.now() + ms; setTimeout(draw, ms + 20); },
+      holdAxes: function(ms){ st.axHold = performance.now() + ms; clearTimeout(st._holdT); st._holdT = setTimeout(draw, ms + 20); },
       setMode: function(mode, breakdown){
         mode = mode === 'time' ? 'time' : 'reviews'; st.breakdown = !!breakdown;
         if (mode === st.mode){ draw(); return; }
         const prev = st.mode; st.mode = mode;
+        if (st.modeAnim){ st.modeAnim.stop = true; st.modeAnim = null; }
         if (st.events.length && st.visible && !still()){
           st.modeFrom = prev; st.modeE = 0;
-          anim(320, inOutCubic, function(v){ st.modeE = v; draw(); }, function(){ st.modeFrom = null; st.modeE = 1; draw(); });
+          st.modeAnim = anim(320, inOutCubic, function(v){ st.modeE = v; draw(); }, function(){ st.modeFrom = null; st.modeE = 1; st.modeAnim = null; draw(); });
         } else draw();
       },
       // new reviews over [t0, t1): wider than shown = the view glides out; else shown at once (the caller animates)
@@ -386,9 +393,17 @@
         stopView(); st.v0 = t0; st.v1 = t1; draw(); return 'set';
       },
       show: function(intro){ st.visible = true; cv.style.display = 'block'; plot.classList.add('dd-dots-on'); if (intro) startIntro(); else { st.intro = 1; } draw(); },
-      hide: function(){ st.visible = false; cv.style.display = 'none'; plot.classList.remove('dd-dots-on'); tip.style.display = 'none'; stopView(); },
+      hide: function(){ st.visible = false; cv.style.display = 'none'; plot.classList.remove('dd-dots-on'); tip.style.display = 'none'; st.tipIdx = null; stopView(); },
       redraw: draw,
-      destroy: function(){ window.removeEventListener('mouseup', onUp); ro.disconnect(); stopView(); },
+      destroy: function(){
+        window.removeEventListener('mouseup', onUp);
+        ro.disconnect();
+        stopView();
+        clearTimeout(st._holdT);
+        if (st.introAnim){ st.introAnim.stop = true; st.introAnim = null; }
+        if (st.modeAnim){ st.modeAnim.stop = true; st.modeAnim = null; }
+        if (cv._ddOverlay){ cv._ddOverlay(); cv._ddOverlay = null; }
+      },
     };
   };
 })();

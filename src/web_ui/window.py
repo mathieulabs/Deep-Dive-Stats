@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import time
-from urllib.parse import quote
 
 from aqt import mw
 from aqt.qt import QDialog, QLabel, Qt, QTimer, QVBoxLayout
@@ -22,22 +21,10 @@ RECORD_PRELOAD = bool(os.environ.get("DD_RECORD_PRELOAD"))
 from .theme import build_theme
 from .trace import dev_flag, is_dev, trace
 
-_WEB_DIR = "src/web_ui/web"
+from .web_host import WEB_DIR as _WEB_DIR, asset_url as _url, web_i18n as _web_i18n
+
 _CSS = ["dd.css"]
 _JS = ["dd-core.js", "stats.js", "charts/activity.js", "charts/dots.js", "charts/hover.js", "charts/zoom_camera.js", "charts/discrete.js", "charts/hourly.js", "charts/buttons.js", "charts/pie.js", "charts/retention.js", "charts/heatmap.js", "charts/extras.js", "charts/curves.js", "charts/text.js", "table.js", "dialogs.js", "text_editor.js", "dd-tour.js", "app.js"]
-
-
-def _url(addon, name):
-    return f"/_addons/{quote(addon)}/{_WEB_DIR}/{name}"
-
-
-def _web_i18n():
-    try:
-        from ..i18n import web_catalog
-
-        return web_catalog()
-    except Exception:
-        return {}
 
 
 def _script_json(value):
@@ -130,6 +117,9 @@ class WebDeepDiveDialog(QDialog):
         bridge.register("stat_icon", self._stat_icon)
         bridge.register("stat_pin", self._stat_pin)
         bridge.register("stat_swap", self._stat_swap)
+        bridge.register("stat_future_range", self._stat_future_range)
+        bridge.register("stat_due_backlog", self._stat_due_backlog)
+        bridge.register("stat_precision", self._stat_precision)
         bridge.register("set_card_size", self._set_card_size)
         bridge.register("reset_card_size", self._reset_card_size)
         bridge.register("open_gallery", lambda family="chart": self._later(lambda: self._open_gallery(family)))
@@ -153,7 +143,6 @@ class WebDeepDiveDialog(QDialog):
         bridge.register("review_events", lambda deck=None, t0=0, t1=0, query="": self._with_search(query, lambda: providers.review_events(deck or None, t0, t1)), background=True)
         bridge.register("open_card", self._open_card)
         bridge.register("stat_settings", lambda key=None, label=None: self._later(lambda: self._stat_settings(key, label)))
-        bridge.register("ask_int", self._ask_int)
         bridge.register("browse", self._browse)
         bridge.register("rate_action", self._rate_action)
         bridge.register("adaptive", lambda deck=None, span=-1, first=None, last=None, source="activity", query="", types=None: self._with_search(query, lambda: providers.adaptive(deck or None, span, first, last, source, types)), background=True)
@@ -213,10 +202,29 @@ class WebDeepDiveDialog(QDialog):
         self._unhook_theme = unhook
 
     def dispose(self):
-        """Release bridge, webview, theme hooks, and any active offscreen export when discarding this window."""
+        """Release bridge, webview, theme hooks, timers, and any active offscreen export when discarding this window."""
+        if getattr(self, "_disposed", False):
+            return
+        self._disposed = True
         if getattr(self, "_exporting", False):
             try:
                 self._export_end(finish=False)
+            except Exception:
+                pass
+        for attr in ("_theme_tm", "_vis_tm", "_dev_timer", "_rz_timer", "_idle_dispose_tm"):
+            tm = getattr(self, attr, None)
+            if tm is not None:
+                try:
+                    tm.stop()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        tour_gal = getattr(self, "_dd_tour_gal", None)
+        if tour_gal is not None:
+            self._dd_tour_gal = None
+            try:
+                tour_gal.done(0)
+                tour_gal.deleteLater()
             except Exception:
                 pass
         unhook = getattr(self, "_unhook_theme", None)
@@ -235,6 +243,53 @@ class WebDeepDiveDialog(QDialog):
         except Exception:
             pass
 
+    def _cancel_idle_dispose(self):
+        tm = getattr(self, "_idle_dispose_tm", None)
+        if tm is not None:
+            try:
+                tm.stop()
+            except Exception:
+                pass
+
+    def _schedule_idle_dispose(self):
+        """Release the hidden Chromium webview once closed: immediately on Android (Kioku), after 30 s on desktop."""
+        if getattr(self, "_disposed", False):
+            return
+        tm = getattr(self, "_idle_dispose_tm", None)
+        if tm is None:
+            tm = QTimer(self)
+            tm.setSingleShot(True)
+            tm.timeout.connect(self._run_idle_dispose)
+            self._idle_dispose_tm = tm
+        tm.start(0 if sys.platform == "android" else 30_000)
+
+    def _run_idle_dispose(self):
+        try:
+            if getattr(self, "_disposed", False) or self.isVisible():
+                return
+        except RuntimeError:
+            return
+        cb = getattr(self, "_on_idle_dispose", None)
+        if callable(cb):
+            try:
+                cb(self)
+            except Exception:
+                pass
+        self.dispose()
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def done(self, r):
+        if getattr(self, "_exporting", False):
+            try:
+                self._export_end(finish=False)
+            except Exception:
+                pass
+        super().done(r)
+        self._schedule_idle_dispose()
+
     def closeEvent(self, event):
         if getattr(self, "_exporting", False):
             try:
@@ -242,6 +297,7 @@ class WebDeepDiveDialog(QDialog):
             except Exception:
                 pass
         super().closeEvent(event)
+        self._schedule_idle_dispose()
 
     # ---- the parent the add-on's settings dialog talks to: a theme or color picked
     # there, even before Save (live preview), restyles this window at once ----
@@ -302,7 +358,8 @@ class WebDeepDiveDialog(QDialog):
             QTimer.singleShot(60, self._unveil)  # (a few frames for the page's first paint)
         self._go_check()
         self._rate_flush()
-        # Safety net: if a script failed to load (e.g. transient HTTP/cache error), reload once with a fresh cache-buster
+        # a script that did not load (an HTTP or cache error at that moment): the page loaded again with new file
+        # names, at most twice
         if self.webview is not None and getattr(self, "_load_retries", 0) < 2:
             def _check_boot(ready):
                 if ready or self.webview is None or getattr(self, "_disposed", False):
@@ -425,6 +482,7 @@ class WebDeepDiveDialog(QDialog):
             pass
 
     def showEvent(self, event):
+        self._cancel_idle_dispose()
         super().showEvent(event)
         self._shown_ok = True
         if not getattr(self, "_fit_connected", False):
@@ -632,7 +690,7 @@ class WebDeepDiveDialog(QDialog):
         self._dev_timer.start(1000)
 
     @staticmethod
-    def _set_setting(section, key, value):
+    def _set_setting(section, key, value, save=True):
         """A card's setting changed in the page: stored where the normal window stores it."""
         import copy
 
@@ -646,7 +704,8 @@ class WebDeepDiveDialog(QDialog):
         if mode_key not in root:
             root[mode_key] = copy.deepcopy(root.get(section, {}))
         root[mode_key][key] = value
-        cfg.write_config()
+        if save:
+            cfg.write_config()
         return True
 
     @staticmethod
@@ -814,6 +873,7 @@ class WebDeepDiveDialog(QDialog):
         from ..const.config import Config
         from ..details.ui.deep_dive.runtime import widget_settings_runtime as wsr
 
+        self._sync_config()
         cfg = self.addon_config
         mgr = SimpleNamespace(addon_config=cfg, last_row_data={"did": deck or None}, last_deck_identifier=deck or None,
                               last_history_range=-1, dialog=self)
@@ -823,9 +883,11 @@ class WebDeepDiveDialog(QDialog):
         mgr._update_dd_widget_setting = lambda s, k, v, replace_all=False, refresh=True, write=True: wsr.update_dd_widget_setting(
             mgr, s, k, v, replace_all=replace_all, refresh=False, write=write)
         before = copy.deepcopy(cfg.config.get(Config.DEEP_DIVE_WIDGET_SETTINGS, {}))
+        providers._LIVE["cfg"] = cfg
         try:
             wsr.open_dd_widget_settings(mgr, wtype, self._dialog_host())
         finally:
+            providers._LIVE["cfg"] = None
             providers._LIVE["own"] = None  # its live preview ends: the saved settings again
         if cfg.config.get(Config.DEEP_DIVE_WIDGET_SETTINGS, {}) != before:
             self.bridge.push("rebuild")
@@ -959,7 +1021,7 @@ class WebDeepDiveDialog(QDialog):
     def _save_widget(self, what):
         from .web_menus import save_from_deep_dive
 
-        save_from_deep_dive(parent=self, **what)
+        save_from_deep_dive(parent=self, ask=self.bridge.ask, **what)
 
     def _later(self, fn):
         QTimer.singleShot(0, fn)
@@ -1183,31 +1245,65 @@ class WebDeepDiveDialog(QDialog):
 
                 # a table with many columns scrolls sideways: the page is made as wide as it first (every column in
                 # the picture; the charts of a Full View are then as wide too, the picture is that much wider)
+                def _eval_view(js):
+                    if not getattr(self, "_exporting", False) or not (self._exp and self._exp.get("hidden")):
+                        return
+                    try:
+                        view.eval(js)
+                    except RuntimeError:
+                        pass
+
                 def widen(over):
+                    if not getattr(self, "_exporting", False):
+                        return
                     try:
                         over = min(float(over or 0), 12000.0 - w_css)  # a sane limit (a picture ~24000 px wide)
                     except (TypeError, ValueError):
                         over = 0
                     if over > 1 and getattr(self, "_exporting", False):
                         trace(f"export: table {over:.0f} px wider than the page: page made {w_css + over:.0f} px wide")
-                        view.resize(int(round((w_css + over + 2) * z)), int(round(h_css * z)))
-                        QTimer.singleShot(60, lambda: view.eval("DD.exportNudge && DD.exportNudge();"))
+                        try:
+                            view.resize(int(round((w_css + over + 2) * z)), int(round(h_css * z)))
+                        except RuntimeError:
+                            return
+                        QTimer.singleShot(60, lambda: _eval_view("DD.exportNudge && DD.exportNudge();"))
                         QTimer.singleShot(600, self._export_start)  # laid out and the charts drawn at the new width
                         return
                     self._export_start()
 
-                view.evalWithCallback("DD.exportOverflow ? DD.exportOverflow(%s) : 0" % json.dumps(self._exp["kind"]), widen)
+                try:
+                    view.evalWithCallback("DD.exportOverflow ? DD.exportOverflow(%s) : 0" % json.dumps(self._exp["kind"]), widen)
+                except RuntimeError:
+                    return
                 return
             tries["n"] += 1
-            QTimer.singleShot(150, lambda: view.evalWithCallback("DD.exportReady ? DD.exportReady() : false", ready))
+            QTimer.singleShot(150, lambda: _eval_ready())
+
+        def _eval_ready():
+            if not getattr(self, "_exporting", False) or not (self._exp and self._exp.get("hidden")):
+                return
+            try:
+                view.evalWithCallback("DD.exportReady ? DD.exportReady() : false", ready)
+            except RuntimeError:
+                pass
 
         def loaded(_ok=True):
+            if not getattr(self, "_exporting", False) or not (self._exp and self._exp.get("hidden")):
+                return
             try:
                 view.setZoomFactor(z)
             except Exception:
                 pass
             # the zoom changes the page's pixel ratio: the charts are drawn again for it, then it is ready
-            QTimer.singleShot(60, lambda: view.eval("DD.go && DD.go(); DD.exportNudge && DD.exportNudge();"))
+            def _nudge_loaded():
+                if not getattr(self, "_exporting", False) or not (self._exp and self._exp.get("hidden")):
+                    return
+                try:
+                    view.eval("DD.go && DD.go(); DD.exportNudge && DD.exportNudge();")
+                except RuntimeError:
+                    pass
+
+            QTimer.singleShot(60, _nudge_loaded)
             QTimer.singleShot(300, lambda: ready(False))
 
         try:
@@ -1230,6 +1326,8 @@ class WebDeepDiveDialog(QDialog):
         )
 
     def _export_start(self):
+        if not getattr(self, "_exporting", False) or not getattr(self, "_exp", None):
+            return
         view = self._exp["view"]
 
         def started(n):
@@ -1503,6 +1601,7 @@ class WebDeepDiveDialog(QDialog):
             "decks": decks, "data": data, "settings": {"bin_scale": 100},
             "stats": stats_data, "deck_title": self._deck_title(deck),
             "trends": self._trends(), "spans": self._spans(),
+            "custom_days": self.addon_config.config.get("Details_Deep_Dive_Period_Custom_Days"),
             "view_mode": view_mode, "show_stats": self._show_stats(), "show_bottom_stats": self._show_bottom_stats(), "drawer": drawer, "table": table0, "grid_cols": self._grid_cols(),
             "sizes": self._sizes(), "globals": self._globals(), "layout": self._layout_opts(), "i18n": _web_i18n(),
             "export_stats": self._export_stats_on(), "anim": providers.anim_settings("details"),
@@ -1568,15 +1667,16 @@ class WebDeepDiveDialog(QDialog):
         if name in ("show_average", "avg_on_active_days", "sync_zoom"):
             self._set_setting("manager", name, bool(value))
         elif name == "show_cumulative":
-            self._set_setting("manager", name, bool(value))
+            self._set_setting("manager", name, bool(value), save=False)
             for section in ("activity", "added", "hourly", "future_due", "review_intervals", "stability"):
-                self._set_setting(section, "show_cumulative", bool(value))
+                self._set_setting(section, "show_cumulative", bool(value), save=False)
+            cfg.write_config()
         elif name == "binning":
             cfg.config[Config.ADAPTIVE_CHART_BINNING] = bool(value)
             for section in ("activity", "retention", "added", "future_due", "review_intervals", "stability", "difficulty", "retrievability",
                             "interval_load", "lapse_distribution", "review_distribution", "learning_steps", "time_distribution", "interval_history", "stability_history", "difficulty_history", "ratings", "review_speed",
                             "forgotten", "resets", "introduced", "introduced_load", "answer_time", "interval_ratings", "rating_fatigue", "sibling_ratings", "card_states", "load_trend", "stability_trend", "memorised", "fsrs_calibration", "forgetting_curve", "fsrs_fatigue", "leech_detector", "stability_increase", "custom_bar", "future_retention"):
-                self._set_setting(section, "binning_override", None)
+                self._set_setting(section, "binning_override", None, save=False)
             cfg.write_config()  # the page redraws its charts itself (toggle_global_binning)
         elif name == "axis_anim":
             cfg.config[Config.CHART_AXIS_ANIM] = "slide" if value == "slide" else "count"
@@ -1640,15 +1740,6 @@ class WebDeepDiveDialog(QDialog):
         elif label is not None:
             bs.open_cards_for_label(kind or "reviewed", str(label), deck) or bs._tip(tr("No date for this bar"))
         return True
-
-    def _ask_int(self, title="", label="", value=0, min=0, max=10000):
-        """A number asked with QInputDialog.getInt; None when cancelled."""
-        from aqt.qt import QInputDialog
-
-        from ..i18n import tr_name
-
-        v, ok = QInputDialog.getInt(self, tr_name(title), tr_name(label), int(value or 0), int(min), int(max))
-        return int(v) if ok else None
 
     def _stat_settings(self, key=None, label=None):
         """Right click on a stat card > Settings (stats_cards.core.menu._open_dashboard_card_settings)."""
@@ -1724,6 +1815,52 @@ class WebDeepDiveDialog(QDialog):
         cfg.write_config_vals(vals)
         return True
 
+    def _stat_future_range(self, spec=None, prompt=None):
+        """Set the Upcoming Due stat card's future horizon (preset days, custom days, or custom date range)."""
+        from ..const.config import Config
+        from ..config import addon_config as _addon_config
+        from ..details.logic.stat_cards import normalize_upcoming_due_range
+        from .web_menus import upcoming_due_prompt
+
+        cfg = _addon_config()
+        cur = cfg.config.get(Config.UPCOMING_DUE_RANGE)
+        if prompt in ("days", "dates"):
+            # the page asks it (dialogs.js: a number or two dates), then sends the range back as spec
+            kind, payload = upcoming_due_prompt(cur, mode=prompt)
+            return {"ask": kind, "payload": payload}
+        norm = normalize_upcoming_due_range(spec)
+        cfg.set_value(Config.UPCOMING_DUE_RANGE, norm)
+        return True
+
+    @staticmethod
+    def _stat_due_backlog(on=False):
+        """Toggle whether the Deep Dive Due Today stat card includes overdue backlog cards."""
+        from ..const.config import Config
+        from ..config import addon_config as _addon_config
+
+        _addon_config().set_value(Config.DUE_TODAY_INCLUDE_BACKLOG, bool(on))
+        return True
+
+    @staticmethod
+    def _stat_precision(key=None, precision=None):
+        """Set or clear a Deep Dive stat card's decimal precision override (0..4, or None for the global setting)."""
+        from ..const.config import Config
+        from ..config import addon_config as _addon_config
+        from ..details.logic.stat_cards import DECIMAL_STAT_KEYS, normalize_stat_precision
+
+        skey = str(key or "")
+        if skey not in DECIMAL_STAT_KEYS:
+            return False
+        cfg = _addon_config()
+        precs = dict(cfg.config.get(Config.DASH_STAT_PRECISIONS) or {})
+        norm = normalize_stat_precision(precision)
+        if norm is None:
+            precs.pop(skey, None)
+        else:
+            precs[skey] = norm
+        cfg.set_value(Config.DASH_STAT_PRECISIONS, precs)
+        return True
+
     @staticmethod
     def _stat_color(key=None, color=None):
         """A card's own color (None: back to the shared color of the stat)."""
@@ -1770,12 +1907,30 @@ class WebDeepDiveDialog(QDialog):
 
     @staticmethod
     def _stat_pin(key=None, label=None, span=-1):
+        from ..const.config import Config
+        from ..config import addon_config as _addon_config
         from ..details.logic.widget_registry import WidgetRegistry
         from ..details.widgets.pinned.main_menu.manager import MainMenuWidgetManager
-        from ..details.logic.stat_cards import stat_card_label_to_save
+        from ..details.logic.stat_cards import (
+            normalize_stat_precision,
+            normalize_upcoming_due_range,
+            stat_card_label_to_save,
+        )
 
-        WidgetRegistry.add("stat_card", stat_card_label_to_save(str(key), str(label or key)),
-                           stat_key=str(key), deck_id=None, time_span=int(span))
+        conf = _addon_config().config
+        skey = str(key)
+        extra = {}
+        cur_fr = None
+        if skey == Config.DASH_SHOW_UPCOMING_DUE:
+            cur_fr = normalize_upcoming_due_range(conf.get(Config.UPCOMING_DUE_RANGE))
+            extra["future_range"] = cur_fr
+        if skey == Config.DASH_SHOW_DUE_TODAY and conf.get(Config.DUE_TODAY_INCLUDE_BACKLOG, False):
+            extra["include_backlog"] = True
+        p = normalize_stat_precision((conf.get(Config.DASH_STAT_PRECISIONS) or {}).get(skey))
+        if p is not None:
+            extra["decimal_precision"] = p
+        WidgetRegistry.add("stat_card", stat_card_label_to_save(skey, str(label or key), future_range=cur_fr),
+                           stat_key=skey, deck_id=None, time_span=int(span), **extra)
         if MainMenuWidgetManager.instance_exists():
             MainMenuWidgetManager.instance().refresh()
         return True
@@ -1851,7 +2006,7 @@ class WebDeepDiveDialog(QDialog):
         }
 
     @staticmethod
-    def _set_scope(deck=None, span=None):
+    def _set_scope(deck=None, span=None, custom_days=None):
         """The deck and period shown are remembered like the normal window does."""
         import time as _time
 
@@ -1865,6 +2020,8 @@ class WebDeepDiveDialog(QDialog):
             vals[Config.DETAILS_DEEP_DIVE_IDENTIFIER] = int(deck) if deck else "[[TOTAL]]"
         if span is not None:
             vals[Config.DETAILS_DEEP_DIVE_PERIOD_RANGE] = int(span)
+        if custom_days is not None:
+            vals[Config.DETAILS_DEEP_DIVE_PERIOD_CUSTOM_DAYS] = int(custom_days)
         if vals:
             _addon_config().write_config_vals(vals, notify=False)
         return True
@@ -1886,10 +2043,14 @@ class WebDeepDiveDialog(QDialog):
                 "fill": bool(c.get(Config.DEEP_DIVE_FILL_HEIGHT, True)),
                 "shared": bool(c.get(Config.DEEP_DIVE_SHARED_ROW_HEIGHT, False))}
 
-    def _widgets_now(self, deck=None, span=-1):
+    def _widgets_now(self, deck=None, span=-1, query=""):
         """The charts shown now (after the gallery changed them) with their data."""
         widgets = providers.default_widgets()
-        return {"widgets": widgets, "data": self._data(widgets, deck, span), "stats": providers.stats(deck or None, span)}
+        return {
+            "widgets": widgets,
+            "data": self._data(widgets, deck, span, query=query),
+            "stats": self._with_search(query, providers.stats, deck or None, span),
+        }
 
     def _chart_catalog(self):
         """Every chart the gallery offers: [{type, name (shown), en (English), group, shown}] (Find chart's suggestions)."""
@@ -2114,23 +2275,10 @@ class WebDeepDiveDialog(QDialog):
     @staticmethod
     def _spans():
         """The Time Span menu entries: the user's enabled-or-not tabs, like populate_span_menu."""
-        from ..const import Period
-        from ..details.logic.tabs import get_tabs_config
         from ..config import addon_config as _addon_config
-        from ..i18n import N_, tr_name
+        from .web_host import deduped_time_spans
 
-        out, seen = [], set()
-        for tab in get_tabs_config(_addon_config()):
-            r = tab.get("range")
-            if r is None:
-                continue
-            days = tab.get("days") if r == Period.CUSTOM else None
-            if r != Period.CUSTOM:
-                if r in seen:
-                    continue
-                seen.add(r)
-            out.append([tr_name(tab.get("title") or N_("Stats")), int(r), days])
-        return out
+        return [list(item) for item in deduped_time_spans(_addon_config())]
 
     @staticmethod
     def _initial_scope():
@@ -2141,7 +2289,7 @@ class WebDeepDiveDialog(QDialog):
         conf = _addon_config().config
         deck, span = None, conf.get(Config.DETAILS_DEEP_DIVE_PERIOD_RANGE)
         ident = conf.get(Config.DETAILS_DEEP_DIVE_IDENTIFIER)
-        if ident in ("[[TOTAL]]", "Deleted Cards"):
+        if ident in ("[[TOTAL]]", "Deleted Cards", -1, "-1"):
             deck = 0 if ident == "[[TOTAL]]" else -1
         else:
             try:
@@ -2290,16 +2438,28 @@ class WebDeepDiveDialog(QDialog):
                     except RuntimeError:
                         finish()
 
+                def _eval_take():
+                    if getattr(self, "_dd_tour_gal", None) is not g:
+                        return
+                    try:
+                        g.webview.evalWithCallback(js, take)
+                    except RuntimeError:
+                        finish()
+
                 def got(r):
+                    if getattr(self, "_dd_tour_gal", None) is not g:
+                        return
                     if not (isinstance(r, dict) and r.get("ready")):
                         if time.monotonic() > deadline:
                             run_next(idx + 1)
                             return
                         QTimer.singleShot(120, check)
                         return
-                    QTimer.singleShot(int(r.get("fade") or 0) + 120, lambda: g.webview.evalWithCallback(js, take))
+                    QTimer.singleShot(int(r.get("fade") or 0) + 120, _eval_take)
 
                 def take(r):
+                    if getattr(self, "_dd_tour_gal", None) is not g:
+                        return
                     try:
                         pm = g.webview.grab()
                         if isinstance(r, dict) and not pm.isNull():
@@ -2366,16 +2526,36 @@ class WebDeepDiveDialog(QDialog):
 
         _start = _tb.perf_counter()
         deck = deck or None  # 0 = the Total row: whole collection
+        deck_key = providers._deck_key(deck)
         q = normalize_query(query)
         out = {}
         cache = {}
         times = []
         from ..details.logic.logger import log_warn as _lw
-        from ..config import addon_config as _addon_config
+        _UI_ONLY_KEYS = (
+            "Details_Deep_Dive_Identifier",
+            "Details_Deep_Dive_Period_Range",
+            "Details_Deep_Dive_Period_Custom_Days",
+            "Details_Deep_Dive_Period_Custom_Type",
+            "Details_Deep_Dive_Period_Start",
+            "Details_Deep_Dive_Period_End",
+            "Details_Table_Show",
+            "Details_Table_Drawer_Auto_Close",
+            "Details_Table_Drawer_Shortcut",
+            "Table_View_Mode",
+            "Table_Total_Bottom",
+            "Table_Expanded_Decks",
+            "Table_Tab_Order",
+            "Table_Columns",
+            "pinned_widgets",
+            "Open_Shortcut",
+        )
         try:
-            fp = repr(sorted(_addon_config().config.items(), key=lambda kv: str(kv[0])))
+            cfg_items = providers._cfg().config.items()
+            fp = repr(sorted((k, v) for k, v in cfg_items if k not in _UI_ONLY_KEYS))
         except Exception:
             fp = str(_tb.monotonic())  # unknown config state: never reuse
+        cd = providers._custom_days() if int(span) == 4 else None
         with search_scope(q):
             for w in widgets:
                 if budget_ms and out and 1000 * (_tb.perf_counter() - _start) > float(budget_ms):
@@ -2383,7 +2563,7 @@ class WebDeepDiveDialog(QDialog):
                 key = (w["type"], json.dumps(w.get("options") or {}, sort_keys=True))
                 if key not in cache:  # same chart type and options: computed once
                     _t0 = _tb.perf_counter()
-                    val, hit = providers._memo(("w", w["type"], deck, span, key[1], fp, q),
+                    val, hit = providers._memo(("w", w["type"], deck_key, span, cd, key[1], fp, q),
                                                lambda w=w: providers.fetch(w["type"], deck, span, w.get("options")), ttl=1e9 if RECORD_PRELOAD else 120.0)
                     ms = 1000 * (_tb.perf_counter() - _t0)
                     if ms > 15:

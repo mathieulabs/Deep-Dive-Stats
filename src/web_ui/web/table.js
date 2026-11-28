@@ -5,12 +5,7 @@
   const DD = window.DD = window.DD || {};
 
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
-  function rgba(hex, a){
-    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
-    if (!m) return hex;
-    const n = parseInt(m[1], 16);
-    return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
-  }
+  const rgba = DD.hexRgba;
 
   // SegmentedBarWidget: a rounded track, one translucent (alpha 180) segment per count; optional centred text.
   function segBar(counts, colors, text){
@@ -64,11 +59,11 @@
       if (closeBtn) closeBtn.addEventListener('click', function(ev){ ev.stopPropagation(); if (opts && opts.onHide) opts.onHide(); });
 
       function hidden(r, byName){
-        if (r.kind !== 'deck') return false;
-        if (st.filter){
+        if (st.filter && (r.kind === 'deck' || r.kind === 'span')){
           const f = st.filter;
           return !((r.full_name || '').toLowerCase().indexOf(f) >= 0 || (r.name || '').toLowerCase().indexOf(f) >= 0);
         }
+        if (r.kind !== 'deck') return false;
         if (r.empty) return true;
         let p = r.parent;
         while (p){
@@ -464,6 +459,7 @@
           if (Math.abs(dx) < 6) return;
           d.on = true; d.btns = Array.prototype.slice.call(tabsEl.querySelectorAll('button'));
           d.rects = d.btns.map(function(x){ return x.getBoundingClientRect(); }); d.from = d.btns.indexOf(d.b); d.to = d.from;
+          if (d.from < 0){ tdrag = null; return; }
           d.gap = d.btns.length > 1 ? Math.max(0, d.rects[1].left - d.rects[0].right) : 0;
           const anim = !(DD.anim && DD.anim.on === false) && !DD._noAnim;
           d.btns.forEach(function(x){ if (x !== d.b) x.style.transition = anim ? 'transform ' + Math.round(150 * (DD.speed ? DD.speed() : 1)) + 'ms ease' : ''; });

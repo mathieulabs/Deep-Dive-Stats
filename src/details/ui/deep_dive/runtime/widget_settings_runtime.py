@@ -3,7 +3,6 @@
 import copy
 
 from ... import Config
-from .....i18n import N_
 
 
 def get_dd_widget_setting(manager, section_key, setting_key, default=None):
@@ -19,38 +18,12 @@ def get_dd_widget_setting(manager, section_key, setting_key, default=None):
 
 def open_dd_widget_settings(manager, section_key, widget):
     """Open widget settings dialog for a Deep Dive widget (mode-aware)."""
+    from .....const.charts import CORE_CHART_DEFAULT_LABELS, CORE_CHART_TYPES
     from ...config import widget_settings_dialog
 
-    type_map = {
-        "activity": "activity",
-        "retention": "retention",
-        "added": "added",
-        "distribution": "distribution",
-        "card_counts": "card_counts",
-        "heatmap": "heatmap",
-        "hourly": "hourly",
-        "future_due": "future_due",
-        "review_intervals": "review_intervals",
-        "stability": "stability",
-        "difficulty": "difficulty",
-        "retrievability": "retrievability",
-    }
-    w_type = type_map.get(section_key, "stat_card" if "stat" in section_key else section_key)
+    w_type = section_key if section_key in CORE_CHART_TYPES else ("stat_card" if "stat" in section_key else section_key)
 
-    label_map = {
-        "activity": N_("Activity"),
-        "retention": N_("Retention"),
-        "heatmap": N_("Heatmap"),
-        "future_due": N_("Future Due"),
-        "distribution": N_("Answer Buttons"),
-        "hourly": N_("Hourly Breakdown"),
-        "card_counts": N_("Card Counts"),
-        "review_intervals": N_("Review Intervals"),
-        "stability": N_("Stability"),
-        "difficulty": N_("Difficulty"),
-        "retrievability": N_("Retrievability"),
-        "added": N_("Added"),
-    }
+    label_map = dict(CORE_CHART_DEFAULT_LABELS)
     from ..extra_charts import BY_TYPE as _EXTRA
 
     for _t, _m in _EXTRA.items():  # the charts added on demand

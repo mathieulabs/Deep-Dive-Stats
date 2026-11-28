@@ -90,10 +90,10 @@
     items = (function(src){ const out = []; src.forEach(function(it){ if (it === 'sep' && (!out.length || out[out.length - 1] === 'sep')) return; out.push(it); }); while (out.length && out[out.length - 1] === 'sep') out.pop(); return out; })(items);
     // web: the button of an open menu clicked again closes it (it opened it again)
     if (!sub && anchor && anchor.nodeType === 1 && DD._menuAnchor === anchor && document.querySelector('.dd-menu')){
-      document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+      DD.closeMenus();
       DD._menuAnchor = null; return null;
     }
-    if (!sub) document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+    if (!sub) DD.closeMenus();
     if (!sub) DD._menuAnchor = (anchor && anchor.nodeType === 1) ? anchor : null;
     const m = document.createElement('div'); m.className = 'dd-menu' + (sub ? ' dd-submenu' : '');
     // the button that opened it (given, or the one just clicked: a menu opened at a point, or built by Python)
@@ -123,7 +123,7 @@
         const keep = function(){ items.forEach(function(x){ if (!Array.isArray(x) || x[2] === undefined || x[2] === null) return; const el = m.querySelector('.dd-mi[data-k="' + CSS.escape(String(x[0])) + '"]'); if (el) x[2] = el.classList.contains('on'); }); };
         if (it[4] === 'radio'){ m.querySelectorAll('.dd-mi.chk').forEach(function(x){ if (x._radio) x.classList.remove('on'); }); b.classList.add('on'); onPick(it[0]); keep(); return; }
         if (it[4]){ b.classList.toggle('on'); onPick(it[0], b.classList.contains('on')); keep(); return; }
-        document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); }); onPick(it[0]);
+        DD.closeMenus(); onPick(it[0]);
       };
       b._radio = it[4] === 'radio';
       m.appendChild(b);
@@ -195,7 +195,7 @@
     setTimeout(function(){
       const f = function(ev){
         if (ev.target.closest && ev.target.closest('.dd-menu')) return;
-        document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+        DD.closeMenus();
         document.removeEventListener('click', f); if (DD._menuCloser === f) DD._menuCloser = null;
       };
       DD._menuCloser = f; document.addEventListener('click', f);
@@ -225,7 +225,7 @@
       const src = e.target && e.target.closest ? e.target.closest(OPENER) : null;
       const open = document.querySelector('.dd-menu:not(.dd-submenu)');
       if (src && open && open._opener === src){
-        document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+        DD.closeMenus();
         DD._menuAnchor = null; DD._lastOpener = null;
         e.stopPropagation(); e.preventDefault();
         return;
@@ -239,7 +239,7 @@
   const QUICK_FILTERS = ['is:leech', 'flag:1', 'prop:lapses>3', 'prop:ivl>=21', '-is:suspended'];
   DD.openSearchPopover = function(anchor, currentQuery, recentList, resolveFn, onApply){
     const open = document.querySelector('.dd-fltpop');
-    document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+    DD.closeMenus();
     if (open && open._anchor === anchor) return;
     const pop = document.createElement('div');
     pop.className = 'dd-menu dd-fltpop';
@@ -390,7 +390,8 @@
     DD._introTempo = DD.INTRO_TEMPO;  // its charts' intros calmer than the main screen's (dd-core.js DD.intro)
     DD.setTheme(boot.theme);
     bm('i18n+theme');
-    const state = {deck: boot.deck, span: boot.span, widgets: boot.widgets, cards: {}, deckTitle: boot.deck_title || '',
+    const state = {deck: boot.deck, span: boot.span, customDays: boot.custom_days != null ? +boot.custom_days : null,
+      widgets: boot.widgets, cards: {}, deckTitle: boot.deck_title || '',
       searchQuery: '', searchCount: null, recentSearches: (boot.recent_searches || []).slice()};
     // a chart's options icon (discrete.js DD.optionsPill): its entries join the chart's own (ownOpt). Set before any
     // chart is mounted, otherwise the first ones draw the old icon. The icons wait for the end of this start (the menu reads
@@ -403,7 +404,8 @@
     DD.state = state;
     const root = document.getElementById('dd-root');
     const spanList = function(){ return (boot.spans && boot.spans.length) ? boot.spans : PERIODS.map(function(p){ return [p[1], p[0], null]; }); };
-    const periodLabel = function(){ const p = spanList().filter(function(q){ return q[1] === state.span; })[0] || PERIODS.map(function(p){ return [p[1], p[0]]; }).filter(function(q){ return q[1] === state.span; })[0]; return p ? p[0] : ''; };
+    const spanMatches = function(q){ return q[1] === state.span && (q[1] !== 4 || state.customDays == null || q[2] == state.customDays); };
+    const periodLabel = function(){ const p = spanList().filter(spanMatches)[0] || spanList().filter(function(q){ return q[1] === state.span; })[0] || PERIODS.map(function(p){ return [p[1], p[0]]; }).filter(function(q){ return q[1] === state.span; })[0]; return p ? p[0] : ''; };
     root.innerHTML =
       '<div class="dd-shell">' +
       '<div class="dd-sc-host"></div>' +
@@ -451,8 +453,6 @@
       return h;
     }
     function place(){ tblHost.style.bottom = bottomEl.offsetHeight + 'px'; }
-    // web: the table's bar says what is shown, "Deck (PERIOD) · reviews · retention" (it said "Table: <tab>")
-    let drSum = '';
     function drText(){
       // in the bottom bar, next to the Deck and Time Span buttons that name the deck and the period: just "Table"
       const t = root.querySelector('.dd-dr-text'); if (!t) return;
@@ -522,7 +522,7 @@
         onSpan: function(sp){ state.span = sp; setTitle(); refresh(); if (tableOnly) setLayout(1); else if (drawer.autoClose && drawer.open) openTable(false, {instant: true, remember: false}); },
         onDeckTab: function(k){ if (DD.onDeckPicked) DD.onDeckPicked(k === 'collection' ? 0 : (k === '__deleted_cards__' ? -1 : k)); },
         onTimeTab: function(rg){ if (takeSpan(rg)) DD.onDeckPicked(state.deck); },
-        onSummary: function(title, sum){ drSum = sum || ''; drText(); },
+        onSummary: function(){ drText(); },
         onPick: function(did, name, rg){ takeSpan(rg); if (DD.onDeckPicked) DD.onDeckPicked(did); if (tableOnly) setLayout(1); else if (drawer.autoClose && drawer.open) openTable(false, {instant: true, remember: false}); }});
       tblHost.insertAdjacentHTML('afterbegin', '<div class="dd-tbl-edge"></div>');
       const vb = root.querySelector('.dd-view'), tf = tblHost.querySelector('.dd-tbl-foot');
@@ -536,6 +536,26 @@
       root.querySelectorAll('.dd-tbl-full').forEach(function(b){
         b.onclick = function(e){ e.stopPropagation(); setLayout(tableOnly ? 1 : 0); };
       });
+      const trendsBtn = tblHost.querySelector('.dd-trends');
+      if (trendsBtn){
+        trendsBtn.classList.toggle('on', !!boot.trends);
+        trendsBtn.addEventListener('click', function(){
+          const on = !trendsBtn.classList.contains('on');
+          trendsBtn.classList.toggle('on', on);
+          boot.trends = on;
+          DD.call('set_trends', {on: on}).then(function(){ if (tblInst) tblInst.reload(); }).catch(function(){});
+        });
+      }
+      const visBtn = tblHost.querySelector('.dd-visuals');
+      if (visBtn) visBtn.addEventListener('click', function(e){
+        e.stopPropagation();
+        const v = (tblInst && tblInst.state.data && tblInst.state.data.visuals) || {};
+        const items = [['buttons', 'Answer buttons'], ['all', 'Retention'], ['young', 'Retention (young)'], ['mature', 'Retention (mature)']];
+        menu(visBtn, items.map(function(it){ return [it[0], it[1], !!v[it[0]], null, true]; }), function(k, on){
+          v[k] = on;
+          DD.call('set_visual', {which: k, on: !!on}).then(function(){ if (tblInst) tblInst.reload(); }).catch(function(){});
+        });
+      });
       setAutoPills(); setBar();
       if (dr.open && boot0) openTable(true, {instant: true, remember: false});
       // drag the top edge to resize; dragged well below the smallest size, it closes
@@ -543,7 +563,7 @@
       edge.addEventListener('pointerdown', function(ev){
         if (ev.button !== 0) return;
         ev.preventDefault(); edge.setPointerCapture(ev.pointerId);
-        const before = drawer.stack; let closeOnRelease = false;
+        const before = drawer.stack; let closeOnRelease = false, done = false;
         tblHost.style.transition = 'none';
         function mv(e){
           const size = (window.innerHeight - bottomEl.offsetHeight) - e.clientY;
@@ -551,12 +571,25 @@
           drawer.stack = Math.min(Math.max(size, FLOOR), Math.max(FLOOR, areaH() - 80));
           tblHost.style.height = drawer.stack + 'px';
         }
-        function up(){
-          edge.removeEventListener('pointermove', mv); edge.removeEventListener('pointerup', up);
+        function up(e){
+          if (done) return;
+          done = true;
+          edge.removeEventListener('pointermove', mv);
+          edge.removeEventListener('pointerup', up);
+          edge.removeEventListener('pointercancel', up);
+          edge.removeEventListener('lostpointercapture', up);
+          if (e && e.type === 'pointercancel'){
+            drawer.stack = before;
+            tblHost.style.height = panelH() + 'px';
+            return;
+          }
           if (closeOnRelease){ drawer.stack = before; openTable(false); }
           else DD.call('set_drawer', {size: Math.round(drawer.stack)}).catch(function(){});
         }
-        edge.addEventListener('pointermove', mv); edge.addEventListener('pointerup', up);
+        edge.addEventListener('pointermove', mv);
+        edge.addEventListener('pointerup', up);
+        edge.addEventListener('pointercancel', up);
+        edge.addEventListener('lostpointercapture', up);
       });
       // a click on the charts closes the open table (the click still goes through)
       document.addEventListener('pointerdown', function(e){
@@ -574,7 +607,7 @@
           if (drawer.open){ const s = root.querySelector('.dd-search'); if (s){ s.focus(); s.select(); } }
         }
       });
-      window.addEventListener('resize', function(){ if (drawer.open){ place(); tblHost.style.height = panelH() + 'px'; } });
+      window.addEventListener('resize', function(){ if (drawer.open && !tableOnly){ place(); tblHost.style.height = panelH() + 'px'; } });
     }
     // The Table button on the bottom bar opens/closes the table; Full Table is in the table's footer beside Auto-close.
     const shell = root.querySelector('.dd-shell'), btnTable = root.querySelector('.dd-table-btn');
@@ -746,6 +779,34 @@
         // Reviews/Day and Time/Day: the same over the days studied only (the card becomes Reviews/Active Day)
         const twin = card.active_twin;
         if (twin) items.push('sep', ['active', 'Active days only', !!twin.active, null, false]);
+        if (key === 'Dash_Show_Due_Today'){
+          items.push('sep', ['due_backlog', 'Include Backlog', !!card.include_backlog, null, false]);
+        }
+        if (key === 'Dash_Show_Upcoming_Due'){
+          const fr = card.future_range || {mode: 'days', days: 1};
+          const isAll = fr.mode === 'all', isD = fr.mode !== 'dates' && !isAll, dN = fr.days || 1;
+          items.push('sep', ['fr', 'Future Range', undefined, 'calendar', false, [
+            ['fr:1', 'Tomorrow', isD && dN === 1, null, 'radio'],
+            ['fr:7', 'Next 7 Days', isD && dN === 7, null, 'radio'],
+            ['fr:14', 'Next 14 Days', isD && dN === 14, null, 'radio'],
+            ['fr:30', 'Next 30 Days', isD && dN === 30, null, 'radio'],
+            ['fr:all', 'All Future', isAll, null, 'radio'],
+            'sep',
+            ['fr:days', 'Custom Days...', isD && [1, 7, 14, 30].indexOf(dN) < 0],
+            ['fr:dates', 'Custom Date Range...', fr.mode === 'dates'],
+          ]]);
+        }
+        if (card.has_precision){
+          const curP = card.decimal_precision;
+          items.push('sep', ['prec', 'Decimal Precision', undefined, null, false, [
+            ['prec:default', 'Default', curP == null, null, 'radio'],
+            ['prec:0', '0', curP === 0, null, 'radio'],
+            ['prec:1', '1', curP === 1, null, 'radio'],
+            ['prec:2', '2', curP === 2, null, 'radio'],
+            ['prec:3', '3', curP === 3, null, 'radio'],
+            ['prec:4', '4', curP === 4, null, 'radio'],
+          ]]);
+        }
         const curIco = (card.style && card.style.icon_mode) || (DD.theme && DD.theme.stat && DD.theme.stat.icon_mode) || 'inline';
         const curPos = (card.style && card.style.icon_pos) || (DD.theme && DD.theme.stat && DD.theme.stat.icon_pos) || 'tl';
         items.push('sep', ['pin', DD.t('Pin {name}', {name: card.label}), undefined, 'pin'], ['save', 'Save Widget As...', undefined, 'save'], ['remove', 'Remove', undefined, 'trash'], 'sep',
@@ -776,6 +837,35 @@
             inp.click();
           } else if (k === 'rcolor') DD.call('stat_color', {key: key, color: null}).then(function(){ refresh(); });
           else if (k === 'active') DD.call('stat_swap', {key: key}).then(function(){ refresh(); });
+          else if (k === 'due_backlog'){
+            DD.call('stat_due_backlog', {on: !card.include_backlog}).then(function(ok){
+              if (ok && scInst) DD.call('stats', {deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(s){ scInst.update(s); }).catch(function(){});
+            }).catch(function(){});
+          } else if (typeof k === 'string' && k.indexOf('prec:') === 0){
+            const raw = k.slice(5);
+            const prec = raw === 'default' ? null : parseInt(raw, 10);
+            DD.call('stat_precision', {key: key, precision: prec}).then(function(ok){
+              if (ok && scInst) DD.call('stats', {deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(s){ scInst.update(s); }).catch(function(){});
+            }).catch(function(){});
+          } else if (typeof k === 'string' && k.indexOf('fr:') === 0){
+            const arg = k.slice(3);
+            const payload = (arg === 'days' || arg === 'dates') ? {prompt: arg}
+              : arg === 'all' ? {spec: {mode: 'all'}}
+              : {spec: {mode: 'days', days: parseInt(arg, 10) || 1}};
+            const done = function(ok){
+              if (ok && scInst) DD.call('stats', {deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(s){ scInst.update(s); }).catch(function(){});
+            };
+            DD.call('stat_future_range', payload).then(function(r){
+              // a custom range: asked here (a number of days, or two dates), then saved
+              if (!r || !r.ask) return done(r);
+              const ask = r.ask === 'int' ? DD.askInt : DD.askDates;
+              ask(r.payload).then(function(v){
+                if (v == null) return;
+                const spec = r.ask === 'int' ? {mode: 'days', days: v} : {mode: 'dates', start: v.start, end: v.end};
+                DD.call('stat_future_range', {spec: spec}).then(done).catch(function(){});
+              });
+            }).catch(function(){});
+          }
           else if (k === 'pin') DD.call('stat_pin', {key: key, label: card.label, span: state.span}).then(function(){ toast(DD.t('{name} pinned to the main menu', {name: card.label})); });
           else if (k === 'save') DD.call('save_widget', {kind: 'stat', key: key, label: card.label, span: state.span}).catch(function(){});
           else if (k === 'remove') DD.call('stat_hide', {key: key, show: false}).then(function(){ refresh(); toast('Widget removed'); });
@@ -822,7 +912,7 @@
           const shortQ = state.searchQuery.length > 22 ? (state.searchQuery.slice(0, 21) + '\u2026') : state.searchQuery;
           const cnt = state.searchCount != null ? (' (' + state.searchCount + ')') : '';
           ft.textContent = shortQ + cnt;
-          fb.title = 'Search filter: ' + state.searchQuery + (state.searchCount != null ? (' — ' + state.searchCount + ' cards') : '');
+          fb.title = DD.t('Search filter: {query}', {query: state.searchQuery}) + (state.searchCount != null ? (' — ' + DD.tn('{n} card', '{n} cards', state.searchCount)) : '');
           fx.style.display = '';
         } else {
           ft.textContent = DD.t('Filter');
@@ -980,7 +1070,7 @@
           DD._scopeUpdate = true;
           try {
             if (z.swap){ z.swap(data, null, true); }
-            else { DD._noAnim = true; try { c.inst.update(data); } finally { DD._noAnim = false; } }
+            else { DD.noAnim(function(){ c.inst.update(data); }); }
           } finally { DD._scopeUpdate = false; }
           if ((z.count ? z.count() : 0) <= 1) return;
           const win = ZF.expandWindow(z, first, last);
@@ -1088,6 +1178,7 @@
         if (!w || !z || !ZLINK[w.type]) return;
         if (w.type === 'added' && (w.options && w.options.sync_zoom) === false) return;
         if (first === null){ if (z.get()) quiet(id, function(){ z.set(null); }); return; }
+        if (inAZ(srcId) && !inAZ(id)) return;
         let a = -1, b = -1;
         for (let i = 0, n = z.count(); i < n; i++){ const l = z.label(i); if (l === first && a < 0) a = i; if (l === last) b = i; }
         if (a >= 0 && b >= a) quiet(id, function(){ z.set(a, b + 1); }); else if (z.get()) quiet(id, function(){ z.set(null); });
@@ -1166,7 +1257,7 @@
     // 2 days switches Activity / Retention / Added, and the charts of answers by day (Ratings, Forgotten, Review Speed,
     // Introduced, Reset Cards: providers.AZ_METRICS), to 10-minute bins over those days; zooming out past the whole
     // 10-minute view (or a reset) brings the days back, one wheel step wider than the window before ----
-    const AZT = {activity: 1, retention: 1, added: 1, ratings: 1, forgotten: 1, review_speed: 1, introduced: 1, resets: 1};
+    const AZT = ZF.AZT;
     let AZ = null, azSeq = 0, azInFlight = false;
     function inAZ(id){ return !!AZ && AZ.ids.some(function(x){ return String(x) === String(id); }); }
     DD.leaveAdaptiveSilently = function(){ AZ = null; azSeq++; };  // another deck / period: the new data replaces it
@@ -1233,11 +1324,11 @@
       });
       dotsToBars(true);
       Object.keys(held).forEach(function(id){ ZF.holdNow(state.cards[id].inst.zoom, held[id]); });
-      const az = AZ; AZ = null; azSeq++;
+      const az = AZ; AZ = null; const seq = ++azSeq, round = DD._round;
       const ws = az.ids.map(widgetOf).filter(Boolean);
       const t0 = performance.now();
       DD.call('data', {widgets: ws, deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(d){
-        if (AZ){ releaseHolds(held); return; }
+        if (AZ || seq !== azSeq || round !== DD._round){ releaseHolds(held); return; }
         if (DD.perfMark) DD.perfMark('dd_adaptive_leave', performance.now() - t0, 'widgets=' + ws.length);
         let win = null;
         ws.forEach(function(w){
@@ -1834,7 +1925,7 @@
         return (rank0 = {of: of, n: cs.length});
       };
       waveRank();
-      DD.call('set_scope', {deck: state.deck, span: state.span}).catch(function(){});
+      DD.call('set_scope', {deck: state.deck, span: state.span, custom_days: state.customDays}).catch(function(){});
       // the stat cards start with the charts on screen, once their data is in: Python reads the charts' data on Anki's
       // UI thread (~175 ms for a dozen charts), and the window shows no new frame meanwhile; the stat cards' numbers,
       // answered first, started rolling and froze for that time (ANIMTRACE PERF: a 117 ms frame)
@@ -2001,11 +2092,15 @@
       }, true);
     })();
     // a header control of a chart changed (Backlog, Breakdown, range...): stored, then that chart is read again
+    const settingSeq = {};
     DD.setWidgetSetting = function(type, key, value){
       if (DD.dev) DD.trace('ANIMTRACE setting ' + type + '.' + key + ' = ' + JSON.stringify(value));
+      const seq = (settingSeq[type] = (settingSeq[type] || 0) + 1), round = DD._round;
       return DD.call('set_setting', {section: type, key: key, value: value}).then(function(){
+        if (settingSeq[type] !== seq || round !== DD._round) return;
         const w = state.widgets.filter(function(x){ return x.type === type; })[0]; if (!w) return;
         return DD.call('data', {widgets: [w], deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(d){
+          if (settingSeq[type] !== seq || round !== DD._round) return;
           const c = state.cards[w.id]; if (!(c && d && d[w.id])) return;
           // another breakdown: the colours change at once, the bars stay (an animation moved them a little)
           const still = key === 'breakdown', prev = DD._noAnim; if (still) DD._noAnim = true;
@@ -2044,7 +2139,13 @@
     }
     root.querySelector('.dd-span').onclick = function(e){ spanMenu(e.currentTarget); };
     function spanMenu(anchor){
-      menu(anchor, spanList().map(function(p, i){ return [i, p[0], p[1] === state.span, null, 'radio']; }).concat(['sep', ['add', 'Add New Time Span', null, 'plus']]), function(v){ if (v === 'add'){ DD.call('open_settings', {start_tab: 'Time Span'}); return; } state.span = +spanList()[+v][1]; setTitle(); refresh(); });
+      menu(anchor, spanList().map(function(p, i){ return [i, p[0], spanMatches(p), null, 'radio']; }).concat(['sep', ['add', 'Add New Time Span', null, 'plus']]), function(v){
+        if (v === 'add'){ DD.call('open_settings', {start_tab: 'Time Span'}); return; }
+        const picked = spanList()[+v];
+        state.span = +picked[1];
+        state.customDays = picked[2] != null ? +picked[2] : null;
+        setTitle(); refresh();
+      });
     }
     // web: the deck chooser opens over the button, in the page: a search field, then
     // Collection and every deck as a tree; typing filters on the whole name, Enter takes the first one, Esc closes
@@ -2053,19 +2154,34 @@
     // anchor: the bar's button (the list above it) or a fullscreen chart's chip (under it)
     function deckPick(anchor){
       const open = document.querySelector('.dd-deckpick');
-      document.querySelectorAll('.dd-menu').forEach(function(o){ o.remove(); });
+      DD.closeMenus();
       if (open){ return; }  // the button clicked again: closed
       const pop = document.createElement('div'); pop.className = 'dd-menu dd-deckpick';
       pop.innerHTML = '<input class="dd-dp-search" placeholder="Search decks..." spellcheck="false"><div class="dd-dp-list"></div>';
       document.body.appendChild(pop);
       const input = pop.querySelector('input'), list = pop.querySelector('.dd-dp-list');
       const decks = (boot.decks || []).slice().sort(function(a, b){ return a[1].localeCompare(b[1]); });
+      const collapsed = state._dpCollapsed || (state._dpCollapsed = new Set());
+      const parentSet = new Set();
+      decks.forEach(function(d){
+        let idx = d[1].indexOf('::');
+        while (idx > 0){ parentSet.add(d[1].slice(0, idx)); idx = d[1].indexOf('::', idx + 2); }
+      });
+      function isHiddenByCollapse(fullName){
+        let idx = fullName.indexOf('::');
+        while (idx > 0){
+          if (collapsed.has(fullName.slice(0, idx))) return true;
+          idx = fullName.indexOf('::', idx + 2);
+        }
+        return false;
+      }
       let items = [];
       function pick(id){
         pop.remove(); document.removeEventListener('mousedown', away, true);
         DD.onDeckPicked(+id);
       }
-      function render(){
+      function render(keepScroll, focusName){
+        const prevScroll = keepScroll ? list.scrollTop : null;
         const q = input.value.trim().toLowerCase();
         list.innerHTML = ''; items = [];
         // Collection apart, first (every deck), then the decks as a tree: a line per level on the left, a caret on a
@@ -2077,27 +2193,54 @@
           list.appendChild(c); items.push(c);
           const sep = document.createElement('div'); sep.className = 'dd-dp-sep'; list.appendChild(sep);
         }
-        const shown = decks.filter(function(d){ return !q || d[1].toLowerCase().indexOf(q) >= 0; });
-        shown.forEach(function(d, i){
+        const shown = decks.filter(function(d){
+          if (q) return d[1].toLowerCase().indexOf(q) >= 0;
+          return !isHiddenByCollapse(d[1]);
+        });
+        shown.forEach(function(d){
           const parts = d[1].split('::'), depth = q ? 0 : parts.length - 1;
-          const parent = !q && decks.some(function(x){ return x[1].indexOf(d[1] + '::') === 0; });
+          const parent = !q && parentSet.has(d[1]);
+          const folded = parent && collapsed.has(d[1]);
           const b = document.createElement('div'); b.className = 'dd-mi dd-dp-row' + (d[0] === state.deck ? ' on' : '') + (parent ? ' dd-dp-parent' : '');
           b.style.setProperty('--d', depth); b.style.paddingLeft = (10 + depth * 16) + 'px'; b.title = d[1];
-          const caret = document.createElement('span'); caret.className = 'dd-dp-caret'; caret.textContent = parent ? '\u25be' : '';
+          b._dpName = d[1]; b._dpParent = parent;
+          const caret = document.createElement('span'); caret.className = 'dd-dp-caret';
+          caret.textContent = parent ? (folded ? '\u25b8' : '\u25be') : '';
+          if (parent){
+            caret.onclick = function(ev){
+              ev.stopPropagation();
+              if (collapsed.has(d[1])) collapsed.delete(d[1]); else collapsed.add(d[1]);
+              render(true);
+            };
+          }
           const name = document.createElement('span'); name.className = 'dd-dp-name'; name.textContent = q ? d[1] : parts[parts.length - 1];
           b.appendChild(caret); b.appendChild(name);
           b.onclick = function(){ pick(d[0]); };
           list.appendChild(b); items.push(b);
         });
         if (!items.length){ const n = document.createElement('div'); n.className = 'dd-dp-none'; n.textContent = 'No deck found.'; list.appendChild(n); }
-        let sel = list.querySelector('.dd-dp-row.on') || items[0]; mark(sel, q ? items[0] : sel);
+        let sel = (focusName && items.filter(function(el){ return el._dpName === focusName; })[0]) || list.querySelector('.dd-dp-row.on') || items[0];
+        if (keepScroll){
+          cur = null;
+          if (sel){ cur = sel; cur.classList.add('dd-dp-cur'); }
+          list.scrollTop = prevScroll;
+        } else {
+          mark(sel, q ? items[0] : sel);
+        }
       }
       let cur = null;
       function mark(_, el){ if (cur) cur.classList.remove('dd-dp-cur'); cur = el || null; if (cur){ cur.classList.add('dd-dp-cur'); cur.scrollIntoView({block: 'nearest'}); } }
-      input.addEventListener('input', render);
+      input.addEventListener('input', function(){ render(false); });
       input.addEventListener('keydown', function(ev){
         if (ev.key === 'Escape'){ pop.remove(); document.removeEventListener('mousedown', away, true); return; }
         if (ev.key === 'Enter' && cur){ cur.click(); return; }
+        if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && cur && cur._dpParent && !input.value.trim()){
+          ev.preventDefault();
+          const nm = cur._dpName;
+          if (ev.key === 'ArrowLeft') collapsed.add(nm); else collapsed.delete(nm);
+          render(true, nm);
+          return;
+        }
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){
           ev.preventDefault(); const i = items.indexOf(cur), j = Math.max(0, Math.min(items.length - 1, i + (ev.key === 'ArrowDown' ? 1 : -1))); mark(null, items[j]);
         }
@@ -2165,7 +2308,6 @@
       }, 16);
     };
     // ---- card interactions: collapse by the chevron, right-click menu ----
-    const DAILYX = ['ratings', 'review_speed', 'forgotten', 'resets', 'introduced', 'introduced_load', 'answer_time', 'interval_ratings', 'rating_fatigue', 'sibling_ratings', 'card_states', 'load_trend', 'stability_trend', 'memorised', 'fsrs_calibration', 'forgetting_curve', 'fsrs_fatigue', 'leech_detector', 'stability_increase', 'custom_bar', 'future_retention', 'due_today'];
     const AVG = ['activity', 'added', 'retention', 'ratings', 'review_speed', 'forgotten', 'introduced'];
     const STATS = ['activity', 'added', 'retention', 'hourly', 'future_due', 'review_intervals', 'stability', 'difficulty', 'retrievability'].concat(Object.keys(DD.extraTitles || {}));
     grid.classList.toggle('dd-nostats', boot.show_stats === false);
@@ -2173,7 +2315,6 @@
     const CUM = ['activity', 'future_due', 'review_intervals', 'stability', 'difficulty', 'retrievability', 'forgotten', 'resets', 'introduced', 'introduced_load', 'due_today', 'interval_load', 'lapse_distribution', 'review_distribution', 'learning_steps', 'time_distribution', 'interval_history', 'stability_history'];
     // the charts with bins: the base ones and every added chart of days or values
     const BIN = ['future_due', 'review_intervals', 'stability', 'difficulty', 'retrievability', 'interval_load', 'lapse_distribution', 'review_distribution', 'learning_steps', 'time_distribution', 'interval_history', 'stability_history', 'difficulty_history', 'ratings', 'review_speed', 'forgotten', 'introduced', 'introduced_load', 'answer_time', 'interval_ratings', 'rating_fatigue', 'sibling_ratings', 'card_states', 'load_trend', 'stability_trend', 'memorised', 'fsrs_calibration', 'forgetting_curve', 'fsrs_fatigue', 'leech_detector', 'stability_increase', 'custom_bar', 'future_retention'];
-    const OPT_KEY = {show_breakdown: 'breakdown_enabled'};
     function cardOpt(w, k, dflt){ const v = w.options && w.options[k]; return v === undefined ? dflt : !!v; }
     function setOpt(w, section, key, val, optKey){
       w.options = w.options || {}; w.options[optKey || key] = val;
@@ -2220,6 +2361,7 @@
     }
     function fullscreen(w){
       const c = state.cards[w.id]; if (!c) return;
+      if (c.card._fsClose){ c.card._fsClose(); return; }
       const ph = document.createComment('dd-fs'); c.card.parentNode.insertBefore(ph, c.card);
       c.card.classList.add('dd-fs'); document.body.appendChild(c.card);
       DD._fsCard = c.card;  // the charts under it are held (dd-core.js unseen)
@@ -2230,14 +2372,18 @@
       if (DD._updateRZoom) DD._updateRZoom();  // its own reset arrow while it hides the window's
       // a heatmap: the calendar centered, the screen's width, only as tall as its grid (its controls above it, its
       // legend under it, not at the screen's edges)
-      let hmRO = null; const body = c.card.querySelector('.dd-body'), oldBodyH = body ? body.style.height : '';
+      let hmRO = null, hmResize = null; const body = c.card.querySelector('.dd-body'), oldBodyH = body ? body.style.height : '';
       if (w.type === 'heatmap' && body && c.inst.natural){
         c.card.classList.add('dd-fs-hm');
         const fit = function(){
           const nh = c.inst.natural(Math.max(150, body.clientWidth));
-          if (nh > 0 && body.style.height !== nh + 'px') body.style.height = nh + 'px';
+          const headH = (c.card.querySelector('.dd-head') || {}).offsetHeight || 40;
+          const room = Math.max(120, window.innerHeight - 64 - headH - 12);
+          const bh = Math.min(room, nh);
+          if (bh > 0 && body.style.height !== bh + 'px') body.style.height = bh + 'px';
         };
         fit(); hmRO = new ResizeObserver(fit); hmRO.observe(c.card);
+        hmResize = fit; window.addEventListener('resize', hmResize);
         // a mode button (YRS, 365, ...) changes the height the grid asks for
         c.card._hmFsClick = function(){ setTimeout(fit, 0); }; c.card.addEventListener('click', c.card._hmFsClick, true);
       }
@@ -2266,11 +2412,13 @@
         unwatch = DD.rot.upagain(function(){ if (!DD.rot.active() && DD.rot.wanted(w.type)) land(true); });
       }
       function close(){
+        c.card._fsClose = null;
         if (unwatch){ unwatch(); unwatch = null; }
         if (DD.rot && DD.rot.active()) DD.rot.off();
         unwrap();
         if (turn){ turn.remove(); turn = null; }
         if (chips){ chips.forEach(function(x){ x.remove(); }); chips = null; }
+        if (hmResize){ window.removeEventListener('resize', hmResize); hmResize = null; }
         if (hmRO){ hmRO.disconnect(); hmRO = null; body.style.height = oldBodyH; c.card.classList.remove('dd-fs-hm'); c.card.removeEventListener('click', c.card._hmFsClick, true); }
         document.removeEventListener('keydown', key, true); back.remove(); c.card.classList.remove('dd-fs');
         document.body.classList.remove('dd-fsbar');
@@ -2279,6 +2427,7 @@
         if (DD._updateRZoom) DD._updateRZoom();
       }
       function key(e){ if (e.key === 'Escape'){ e.stopPropagation(); close(); } }
+      c.card._fsClose = close;
       document.addEventListener('keydown', key, true); back.onclick = close;
       if (DD.frame) DD.frame.kick();
     }
@@ -2469,7 +2618,7 @@
         else if (k === 'axis') setOpt(w, t, 'review_axis', on);
         else if (k === 'round') setOpt(w, t, 'rounded', on);
         else if (k === 'minrev'){
-          (DD.askInt || function(o){ return DD.call('ask_int', o); })({title: 'Min Reviews', label: 'Hide points with fewer reviews than this (0 = show all):', value: (w.options && w.options.min_reviews) | 0, min: 0, max: 10000}).then(function(v){
+          DD.askInt({title: 'Min Reviews', label: 'Hide points with fewer reviews than this (0 = show all):', value: (w.options && w.options.min_reviews) | 0, min: 0, max: 10000}).then(function(v){
             if (v == null) return; setOpt(w, t, 'min_reviews', v | 0);
           }).catch(function(){});
         }
@@ -2507,7 +2656,6 @@
         else if (k === 'save') DD.call('save_widget', {kind: 'chart', wtype: t, span: state.span}).catch(function(){});
         else if (k === 'add') DD.call('open_gallery');
         else if (k === 'remove'){
-          const idx = state.widgets.indexOf(w);
           DD.call('remove_chart', {wtype: t}).then(function(i){
             DD.bridgeRebuild && DD.bridgeRebuild();
             toast('Widget removed', function(){ DD.call('restore_chart', {wtype: t, index: i}).then(function(){ DD.bridgeRebuild && DD.bridgeRebuild(); }); });
@@ -2543,11 +2691,11 @@
         .then(function(){ DD.bridgeRebuild(); }).catch(function(){ pastFocus = null; });
     }
     // a chart shown fullscreen is out of the grid (on <body>): its header's buttons, right click and help answer too
-    function onCards(type, fn){
+    function onCards(type, fn, cap){
       document.addEventListener(type, function(e){
         const t = e.target;
         if (t && t.closest && (grid.contains(t) || t.closest('.dd-card.dd-fs'))) fn(e);
-      });
+      }, !!cap);
     }
     // a double click on a text writes it again (Edit Text...)
     onCards('dblclick', function(e){
@@ -2570,9 +2718,9 @@
     });
     // a click (no drag) on a bar, a point, a slice or an hour shows its cards in Anki's browser (browser_click)
     let clickAt = null, lastTouchAt = 0;
-    grid.addEventListener('pointerdown', function(e){ if (e.pointerType === 'touch') lastTouchAt = Date.now(); }, true);
-    grid.addEventListener('mousedown', function(e){ clickAt = e.button === 0 ? [e.clientX, e.clientY] : null; }, true);
-    grid.addEventListener('mouseup', function(e){
+    onCards('pointerdown', function(e){ if (e.pointerType === 'touch') lastTouchAt = Date.now(); }, true);
+    onCards('mousedown', function(e){ clickAt = e.button === 0 ? [e.clientX, e.clientY] : null; }, true);
+    onCards('mouseup', function(e){
       const p = clickAt; clickAt = null;
       if (!p || e.button !== 0 || Math.abs(e.clientX - p[0]) + Math.abs(e.clientY - p[1]) > 5) return;
       // On touch screens, tapping a bar inspects its tooltip instead of opening the Card Browser.
@@ -2706,7 +2854,7 @@
       });
     });
     DD.on('rebuild', function(){
-      DD.call('widgets_now', {deck: state.deck, span: state.span}).then(function(r){
+      DD.call('widgets_now', {deck: state.deck, span: state.span, query: state.searchQuery || ''}).then(function(r){
         // only what changed (the gallery's live preview: a chart added or taken off at each click): the charts kept stay
         // as they are, a new one opens with its intro, those that move glide (everything was built again at once)
         const before = new Map();
@@ -2778,8 +2926,7 @@
         const v = k.slice(3); if (DD.theme) DD.theme.axis_anim = v;
         DD.call('global_option', {name: 'axis_anim', value: v}).catch(function(){});
         // every chart drawn again at once with its axis' new way (no transition)
-        DD._noAnim = true;
-        try { Object.keys(state.cards).forEach(function(id){ const i = state.cards[id].inst; if (i && i.setOptions) try { i.setOptions({}); } catch (e) {} }); } finally { DD._noAnim = false; }
+        DD.noAnim(function(){ Object.keys(state.cards).forEach(function(id){ const i = state.cards[id].inst; if (i && i.setOptions) try { i.setOptions({}); } catch (e) {} }); });
         return true;
       }
       if (k === 'na:count' || k === 'na:roll'){
@@ -2813,9 +2960,7 @@
         else if (k === 'stats'){ grid.classList.toggle('dd-nostats', !on); DD.call('set_show_stats', {value: !!on}).catch(function(){}); layoutGrid(); }
         else if (k === 'bin'){  // toggle_global_binning: per-chart choices cleared, every chart redrawn at once (no transition)
           G.binning = on; DD.call('global_option', {name: 'binning', value: on});
-          DD._noAnim = true;
-          try { liveAll(['activity', 'added'].concat(BIN), {adaptive_binning: on}); liveAll(['retention'], {binning: on}); }
-          finally { DD._noAnim = false; }
+          DD.noAnim(function(){ liveAll(['activity', 'added'].concat(BIN), {adaptive_binning: on}); liveAll(['retention'], {binning: on}); });
         }
         else if (k === 'sync'){  // toggle_sync: off = the stats of the whole period; on = the others follow a chart already zoomed
           G.sync_zoom = on; DD.call('global_option', {name: 'sync_zoom', value: on}); updateRZoom();
@@ -2838,13 +2983,6 @@
     if (!boot.tour_seen && !boot.export && !DD.isTouch() && DD.startTour){
       setTimeout(function(){ if (DD.startTour) DD.startTour({auto: true}); }, 750);
     }
-    const trendsBtn = root.querySelector('.dd-trends');
-    if (trendsBtn) trendsBtn.classList.toggle('on', !!boot.trends);
-    if (trendsBtn) trendsBtn.addEventListener('click', function(){
-      const on = !trendsBtn.classList.contains('on');
-      trendsBtn.classList.toggle('on', on);
-      DD.call('set_trends', {on: on}).then(function(){ if (tblInst) tblInst.reload(); }).catch(function(){});
-    });
     // ---- image export (logic/export/visual.py): the stat cards, every chart (the whole height, not only what is on
     // screen) and every row of the table, each taken by the window in pieces while the page scrolls itself, then laid
     // out under the export header by Python ----
@@ -2882,8 +3020,7 @@
     function exportZoom(){
       expZoomed = true;
       let led = false;
-      DD._noAnim = true;
-      try {
+      DD.noAnim(function(){
         boot.export_state.zooms.forEach(function(it){
           const c = state.cards[it.id], z = c && c.inst && c.inst.zoom;
           if (!z || !z.count || (it.type && c.card.dataset.type !== it.type)) return;
@@ -2895,7 +3032,7 @@
           // (zoom link on: the first linked chart leads, as the one zoomed in the window did)
           if (w && ZLINK[w.type] && (!led || !G.sync_zoom)){ led = true; onZoom(it.id, z.get()); }
         });
-      } finally { DD._noAnim = false; }
+      });
       if (DD.dev) DD.trace('export: zooms replayed ' + JSON.stringify(boot.export_state.zooms));
     }
     let expTable = !boot.export, expNudged = !boot.export;
@@ -3058,8 +3195,8 @@
     if (expBtn) expBtn.addEventListener('click', function(e){
       e.stopPropagation();
       const items = tableOn
-        ? [['deep_dive', 'Export Deep Dive', null, 'bars'], ['table', 'Export Table + Dashboard', null, 'grid'], ['full', 'Export Full View', null, 'image'], 'sep', ['stats', 'Include Stat Cards', exportStats, null, true], 'sep', ['csv', 'Export Data (CSV)', null, 'filetext']]
-        : [['deep_dive', 'Export Deep Dive', null, 'bars'], 'sep', ['stats', 'Include Stat Cards', exportStats, null, true]];  // without the table: nothing of it to export
+        ? [['deep_dive', 'Export Charts', null, 'bars'], ['table', 'Export Table', null, 'grid'], ['full', 'Export Full View', null, 'image'], 'sep', ['stats', 'Include Stat Cards', exportStats, null, true], 'sep', ['csv', 'Export Data (CSV)', null, 'filetext']]
+        : [['deep_dive', 'Export Charts', null, 'bars'], 'sep', ['stats', 'Include Stat Cards', exportStats, null, true]];  // without the table: nothing of it to export
       menu(expBtn, items.map(function(x){ if (x !== 'sep' && x[2] === null) x[2] = undefined; return x; }), function(k, on){
         if (k === 'stats'){ exportStats = !!on; DD.call('set_export_stats', {on: exportStats}).catch(function(){}); return; }
         if (k === 'full' || k === 'deep_dive' || k === 'table') DD.call('export_image', {kind: k, title: state.deckTitle, period: exportPeriod()}).catch(function(){});
@@ -3094,16 +3231,6 @@
       });
       syncSearchMode();
     }
-    const visBtn = root.querySelector('.dd-visuals');
-    if (visBtn) visBtn.addEventListener('click', function(e){
-      e.stopPropagation();
-      const v = (tblInst && tblInst.state.data && tblInst.state.data.visuals) || {};
-      const items = [['buttons', 'Answer buttons'], ['all', 'Retention'], ['young', 'Retention (young)'], ['mature', 'Retention (mature)']];
-      menu(visBtn, items.map(function(it){ return [it[0], it[1], !!v[it[0]], null, true]; }), function(k, on){
-        v[k] = on;
-        DD.call('set_visual', {which: k, on: !!on}).then(function(){ if (tblInst) tblInst.reload(); }).catch(function(){});
-      });
-    });
     ownReady = true;
     Object.keys(state.cards).forEach(function(id){ ownOpt(state.cards[id].card); });
     bm('grid+rest');

@@ -11,7 +11,6 @@ from ...utils import (
     sql_id_list,
     excluded_decks_clause,
     rollover_hour,
-    day_end_with_rollover,
     get_daystart_epoch_sql,
     get_rollover_offset_ms,
 )
@@ -27,7 +26,6 @@ __all__ = [
     "sql_id_list",
     "excluded_decks_clause",
     "rollover_hour",
-    "day_end_with_rollover",
     "get_daystart_epoch_sql",
     "get_rollover_offset_ms",
     "log_debug",

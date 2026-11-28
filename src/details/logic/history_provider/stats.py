@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Deep Dive Stats contributors
 from aqt import mw
-from ....utils import excluded_days_clause
+from ....utils import excluded_days_clause, revlog_id_range_sql
 from ..data.core.empty_deck import did_limit_has_no_cards
 from .. import Config, REVLOG_RESCHED, Period, get_daystart_epoch_sql
 from ..data.core.time_utils import get_time_range_ms
@@ -36,8 +36,7 @@ class StatsMixin:
             FROM revlog
             LEFT JOIN cards ON revlog.cid = cards.id
             WHERE revlog.type < {REVLOG_RESCHED}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms} 
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+            AND {revlog_id_range_sql(start_ms, end_ms)}
             {did_limit} {excluded_days_clause()}
         """
         row = None if did_limit_has_no_cards(did_limit) else mw.col.db.first(query)
@@ -99,8 +98,7 @@ class StatsMixin:
             FROM revlog
             LEFT JOIN cards ON revlog.cid = cards.id
             WHERE revlog.type < {REVLOG_RESCHED}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-            AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+            AND {revlog_id_range_sql(start_ms, end_ms)}
             {did_limit} {excluded_days_clause()}
             GROUP BY card_type, revlog.ease
         """

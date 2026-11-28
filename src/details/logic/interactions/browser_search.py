@@ -134,8 +134,8 @@ def _fetch_cids(kind, start_ms, end_ms, deck):
         return []
 
 
-def open_cards_for_range(kind, start_ms, end_ms, deck):
-    """kind: 'reviewed' (cards with a review in the range) or 'added' (cards created in it)."""
+def _open_cids_async(deck, fetch_fn):
+    """Run fetch_fn() in background and open matching cards in the Anki browser."""
     if is_deleted_selection(deck):
         _tip(tr("Deleted cards cannot be shown in the browser"))
         return
@@ -153,7 +153,12 @@ def open_cards_for_range(kind, start_ms, end_ms, deck):
         terms = "cid:" + ",".join(str(c) for c in cids)
         open_search(" ".join(p for p in (terms, clause) if p))
 
-    mw.taskman.run_in_background(lambda: _fetch_cids(kind, start_ms, end_ms, deck), on_done=_done)
+    mw.taskman.run_in_background(fetch_fn, on_done=_done)
+
+
+def open_cards_for_range(kind, start_ms, end_ms, deck):
+    """kind: 'reviewed' (cards with a review in the range) or 'added' (cards created in it)."""
+    _open_cids_async(deck, lambda: _fetch_cids(kind, start_ms, end_ms, deck))
 
 
 def open_cards_for_label(kind, label, deck):
@@ -193,24 +198,7 @@ def _fetch_hour_cids(hour, span, deck):
 
 def open_cards_for_hour(hour, span, deck):
     """Cards reviewed during a given hour of the day, inside the chart's period."""
-    if is_deleted_selection(deck):
-        _tip(tr("Deleted cards cannot be shown in the browser"))
-        return
-
-    def _done(fut):
-        try:
-            cids = fut.result()
-        except Exception as e:
-            log_error(f"browser_search result failed: {e}")
-            return
-        if not cids:
-            _tip(tr("No cards found"))
-            return
-        terms = "cid:" + ",".join(str(c) for c in cids)
-        clause = deck_clause(deck)
-        open_search(" ".join(p for p in (terms, clause) if p))
-
-    mw.taskman.run_in_background(lambda: _fetch_hour_cids(hour, span, deck), on_done=_done)
+    _open_cids_async(deck, lambda: _fetch_hour_cids(hour, span, deck))
 
 
 def open_card(cid):
@@ -339,16 +327,4 @@ def open_reviews(spec, span, deck):
             log_error(f"browser_search reviews failed: {e}\n{traceback.format_exc()}")
             return []
 
-    def _done(fut):
-        try:
-            cids = fut.result()
-        except Exception as e:
-            log_error(f"browser_search result failed: {e}")
-            return
-        if not cids:
-            _tip(tr("No cards found"))
-            return
-        clause = deck_clause(deck)
-        open_search(" ".join(p for p in ("cid:" + ",".join(str(c) for c in cids), clause) if p))
-
-    mw.taskman.run_in_background(work, on_done=_done)
+    _open_cids_async(deck, work)

@@ -44,18 +44,22 @@
       });
       chart.canvas.addEventListener('mouseleave', function(){ hide(); if (chart.hoverIdx != null && chart.hoverIdx !== -1){ chart.hoverIdx = -1; hooks.redraw(); } });
       // Touch: tap shows tooltip, horizontal drag scrubs bars/points, vertical drag scrolls page normally
-      let tx0 = 0, ty0 = 0, tPid = null, tScrub = false;
-      function clearTouch(){ hide(); if (chart.hoverIdx != null && chart.hoverIdx !== -1){ chart.hoverIdx = -1; hooks.redraw(); } }
+      let tx0 = 0, ty0 = 0, tPid = null, tScrub = false, outsideFn = null;
+      function dropOutside(){ if (outsideFn){ window.removeEventListener('pointerdown', outsideFn, true); outsideFn = null; } }
+      function clearTouch(){ dropOutside(); hide(); if (chart.hoverIdx != null && chart.hoverIdx !== -1){ chart.hoverIdx = -1; hooks.redraw(); } }
       chart.canvas.addEventListener('pointerdown', function(ev){
         if (ev.pointerType !== 'touch') return;
         touchLock = Date.now() + 800;
         tPid = ev.pointerId; tx0 = ev.clientX; ty0 = ev.clientY; tScrub = false;
         const r = chart.canvas.getBoundingClientRect();
         showAt(ev.clientX - r.left, ev.clientY - r.top, true);
-        const outside = function(e2){
-          if (!chart.canvas.contains(e2.target)){ clearTouch(); window.removeEventListener('pointerdown', outside, true); }
+        dropOutside();
+        const fn = function(e2){
+          if (!chart.canvas.isConnected){ dropOutside(); return; }
+          if (!chart.canvas.contains(e2.target)) clearTouch();
         };
-        setTimeout(function(){ window.addEventListener('pointerdown', outside, true); }, 0);
+        outsideFn = fn;
+        setTimeout(function(){ if (outsideFn === fn) window.addEventListener('pointerdown', fn, true); }, 0);
       }, {passive: true});
       chart.canvas.addEventListener('pointermove', function(ev){
         if (ev.pointerType !== 'touch' || ev.pointerId !== tPid) return;

@@ -684,23 +684,9 @@ def _cache_busy():
         cache = getattr(GlobalHistoryCache, "_instance", None)
         if cache is None:
             return True
-        # Not the warmup of every deck that follows (minutes on a big collection): it
-        # waits while the tour plays (see _pause_warmup), the decks shown load on demand.
+        # (the decks shown are then read on demand)
         return bool(not cache.is_initialized or cache._is_initializing or getattr(cache, "_fsrs_pending", False))
     except Exception:
         return False
-
-
-def _pause_warmup(on):
-    """The background warmup of every deck stands still while the tour plays: its work
-    slows the interface (the animations stutter)."""
-    try:
-        from ...logic.history_cache import GlobalHistoryCache
-
-        cache = getattr(GlobalHistoryCache, "_instance", None)
-        if cache is not None:
-            cache._warmup_paused = bool(on)
-    except Exception:
-        log_swallowed()
 
 

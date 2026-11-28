@@ -39,7 +39,7 @@ def chart_style_changed(conf):
 
 
 def _run_style():
-    conf = _state.get("style_conf")
+    conf = _state.pop("style_conf", None)
     if not isinstance(conf, dict):
         return
     try:
@@ -78,7 +78,7 @@ def _web_window(dlg):
 
 
 def _run():
-    dlg = _state.get("dlg")
+    dlg = _state.pop("dlg", None)
     if dlg is None:
         return
     try:

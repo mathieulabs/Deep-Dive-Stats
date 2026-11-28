@@ -84,6 +84,7 @@ def set_pinned_theme_override_color(
     else:
         custom_map[color_key] = new_hex
 
+    conf[Config.PINNED_THEME_CUSTOM_COLORS] = custom_map
     conf[Config.PINNED_THEME_IS_CUSTOM] = pinned_theme_has_overrides(dialog)
     dialog._refresh_pinned_theme_color_controls()
     dialog._apply_theme_change()

@@ -128,13 +128,14 @@ def load_stats_data(range_type, excluded_dids, spark_precision, show_trends,
         results, prev_stats_map, deck_limits, remaining_new_map, bin_labels, retention_maps, bin_count
     )
 
+    from .....utils import revlog_id_range_sql
+
     total_active_days_query = f"""
         SELECT COUNT(DISTINCT {get_logical_day_sql('(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)')})
         FROM revlog
         LEFT JOIN cards ON revlog.cid = cards.id
         WHERE revlog.type < {REVLOG_RESCHED}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+        AND {revlog_id_range_sql(start_ms, end_ms)}
         {did_limit} {excluded_days_clause()}
     """
     total_active_days = mw.col.db.scalar(total_active_days_query) or 0

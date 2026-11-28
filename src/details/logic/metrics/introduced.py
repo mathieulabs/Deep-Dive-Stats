@@ -85,39 +85,47 @@ def _refresh_cards(by_card, cids):
                 by_card.pop(cid, None)
 
 
-def _all_events():
-    from .revlog_stamp import revlog_stamp
-    max_id, count = revlog_stamp()  # (kept: one read of the history for all the charts)
-    max_id, count = int(max_id or 0), int(count or 0)
-    with _LOCK:
-        st = dict(_STATE)
-    same_col = st.get("col") == id(mw.col)
-    if same_col and st.get("max_id") == max_id and st.get("count") == count:
-        return st["by_card"]
-    by_card = None
-    if same_col and st.get("max_id") and count >= st.get("count", 0):
-        new_rows = mw.col.db.scalar("SELECT count() FROM revlog WHERE id > ?", st["max_id"])
-        if int(new_rows or 0) == count - st["count"]:
-            # Only new reviews (no undo, no deletion): read again the cards answered since.
-            by_card = dict(st["by_card"])
-            _refresh_cards(by_card, mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", st["max_id"]))
-    if by_card is None:
-        by_card = _full_read()
-    with _LOCK:
-        _STATE.clear()
-        _STATE.update({"col": id(mw.col), "max_id": max_id, "count": count, "by_card": by_card})
+def _delta_update(prev, last_max_id):
+    # Only new reviews (no undo, no deletion): read again the cards answered since.
+    by_card = dict(prev)
+    _refresh_cards(by_card, mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", last_max_id))
     return by_card
+
+
+from .revlog_stamp import RevlogIncrementalCache  # noqa: E402
+
+_CACHE = RevlogIncrementalCache(_full_read, _delta_update)
+
+
+def _all_events():
+    return _CACHE.get()
 
 
 def introduction_events(addon_config, deck_id=None, is_deleted=False):
     by_card = _all_events()
-    if is_deleted:
+    if is_deleted or deck_id == -1:
         alive = set(mw.col.db.list("SELECT id FROM cards"))
         keep = [c for c in by_card if c not in alive]
     else:
         did_limit = HistoryProvider._get_did_limit(addon_config, deck_id)
         if did_limit.strip():
             keep = mw.col.db.list(f"SELECT cards.id FROM cards WHERE 1 = 1 {did_limit}")
+            # Include deleted cards when the selection permits them (All Decks without "deleted"
+            # excluded, or multi-deck selection containing "deleted").
+            from ....const import Config
+            from ....utils import split_excluded
+            from ..search_filter import has_active_search
+
+            wants_deleted = False
+            if not has_active_search():
+                if isinstance(deck_id, list):
+                    wants_deleted = "deleted" in deck_id
+                elif deck_id in (0, "0", None):
+                    _ids, del_excl = split_excluded(addon_config.config.get(Config.EXCLUDED_DECKS, []))
+                    wants_deleted = not del_excl
+            if wants_deleted:
+                alive = set(mw.col.db.list("SELECT id FROM cards"))
+                keep = list(keep) + [c for c in by_card if c not in alive]
         else:
             keep = list(by_card)  # the whole collection, deleted cards' history included
     events = []

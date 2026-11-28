@@ -37,7 +37,7 @@ def stat_card_spec(key, d, deck_id, size):
     """A stat card's spec for its preview (UI thread), filling size (w, h)."""
     from .pinned import stat_spec
 
-    spec = stat_spec([(key, d)], deck_id)
+    spec = stat_spec([(key, d)], deck_id, preview=True)
     for c in spec.get("cards") or []:
         c["w"] = size[0]
     k = spec.setdefault("compact", {})

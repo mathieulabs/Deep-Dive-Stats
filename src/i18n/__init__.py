@@ -132,10 +132,17 @@ def language():
     return code
 
 
+_EARLY_CATALOGS = {}
+
+
 def _catalog():
-    language()
+    code = language()
     if _state["lang"] is None:
-        return _load_catalog(resolve_language())
+        cat = _EARLY_CATALOGS.get(code)
+        if cat is None:
+            cat = _load_catalog(code)
+            _EARLY_CATALOGS[code] = cat
+        return cat
     return _state["catalog"]
 
 
@@ -143,6 +150,7 @@ def reset():
     """Forget the active language (profile switch)."""
     _state["lang"] = None
     _state["catalog"] = {}
+    _EARLY_CATALOGS.clear()
     _QSS_CACHE.clear()
 
 

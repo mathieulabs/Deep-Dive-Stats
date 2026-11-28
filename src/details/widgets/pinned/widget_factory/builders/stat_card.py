@@ -34,8 +34,10 @@ def _stat_context_token(cfg):
         excluded = tuple(sorted(str(x) for x in (conf.get(Config.EXCLUDED_DECKS, []) or [])))
         include_deleted = bool(conf.get(Config.INCLUDE_DELETED_CARDS, True))
         excluded += tuple(str(x) for x in (conf.get(Config.EXCLUDED_DATES, []) or []))
+        up = conf.get(Config.UPCOMING_DUE_RANGE)
+        up_key = tuple(sorted((str(k), str(v)) for k, v in up.items())) if isinstance(up, dict) else ()
     except Exception:
-        excluded, include_deleted = (), True
+        excluded, include_deleted, up_key = (), True, ()
     try:
         from aqt import mw
 
@@ -48,7 +50,7 @@ def _stat_context_token(cfg):
         search_q = active_search_query()
     except Exception:
         search_q = ""
-    return (excluded, include_deleted, today, col_id, search_q)
+    return (excluded, include_deleted, up_key, today, col_id, search_q)
 
 
 def _prune_stat_value_cache():
@@ -208,6 +210,7 @@ def _build_stat_values_map(
         min_unit=" min",
         prec=precision,
         time_precision=precision,
+        upcoming_spec=cfg.config.get(Config.UPCOMING_DUE_RANGE) if hasattr(cfg, "config") else None,
     )
     result = map_stat_fields_to_config_keys(values_by_field)
     # Raw numbers so text widgets can show time in the unit they ask for.
@@ -221,6 +224,9 @@ def _build_stat_values_map(
     _active = active_days_of(totals_payload)
     result["_raw_time_per_active_day_h"] = (_hours / _active) if _active > 0 else None
     result["_raw_avg_time_s"] = (_hours * 3600.0 / _revs) if _revs > 0 else None
+    fd_raw = totals_payload.get("future_due")
+    result["_future_due_dist"] = fd_raw.get("distribution") if isinstance(fd_raw, dict) else None
+    result["_totals"] = totals_payload
     _prune_stat_value_cache()
     _STAT_VALUE_CACHE[cache_key] = result
     return result

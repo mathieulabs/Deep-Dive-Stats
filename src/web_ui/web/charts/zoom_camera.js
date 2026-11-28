@@ -544,7 +544,8 @@
       const g = o.get(), times = o.times(); if (!g || !g.D || !o.active() || !times) return;
       const D = g.D, z = g.z, n = times.length;
       const cur = z.get() || [0, n], cs = Math.max(0, cur[0]), ce = Math.min(n, cur[1]);
-      const w = D.window(), span = (w[1] - w[0]) * 1.25, n0 = w[0] + frac * (w[1] - w[0]) - frac * span, n1 = n0 + span;
+      const w = D.window(); if (!w) return;
+      const span = (w[1] - w[0]) * 1.25, n0 = w[0] + frac * (w[1] - w[0]) - frac * span, n1 = n0 + span;
       const br = function(x){ let i = 0; while (i < n && times[i] <= x) i++; return i; };
       const bl = function(x){ let i = 0; while (i < n && times[i] < x) i++; return i; };
       let s0 = Math.max(0, br(n0) - 1), e0 = Math.min(n, bl(n1 - BIN10) + 1);
@@ -558,6 +559,7 @@
     return {toBars: toBars, refresh: refresh, zoomOut: zoomOut};
   }
 
-  DD.zoomFlow = {labelsOf: labelsOf, canAdapt: canAdapt, alignRight: alignRight, hold: hold, holdShown: holdShown, holdNow: holdNow,
+  const AZT = {activity: 1, retention: 1, added: 1, ratings: 1, forgotten: 1, review_speed: 1, introduced: 1, resets: 1};
+  DD.zoomFlow = {AZT: AZT, labelsOf: labelsOf, canAdapt: canAdapt, alignRight: alignRight, hold: hold, holdShown: holdShown, holdNow: holdNow,
     swapPictured: swapPictured, leaveWindows: leaveWindows, expandWindow: expandWindow, dots: dots, noAnim: noAnim};
 })();

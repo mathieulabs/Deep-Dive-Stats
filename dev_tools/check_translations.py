@@ -113,11 +113,22 @@ def scan_sources():
 # DD.tn('...', '...', n) are their tr() / tr_n(); any other quoted text of the scripts, or text in their HTML, that
 # has an entry is used as it is (the pages translate their own elements' exact texts).
 WEB_USED = set()
-_JS_SQ = re.compile(r"'((?:[^'\\\n]|\\.){0,200})'")
-_JS_DQ = re.compile(r'"((?:[^"\\\n]|\\.){2,200})"')
+_JS_STR = re.compile(r"'((?:[^'\\\n]|\\.){0,200})'|\"((?:[^\"\\\n]|\\.){2,200})\"")
 _JS_HTML = re.compile(r">([^<>'\"\n+]{2,120})<|(?:title|placeholder)=\\?[\"']([^\"'<>\n]{2,160})\\?[\"']")
-_JS_T = re.compile(r"DD\.t\(\s*'((?:[^'\\]|\\.)+)'\s*[,)]")
+# DD.t('...'), and T('...') / L('...'): the pages' short names for it (dialogs.js, settings.js, deck_picker.js,
+# text_editor.js; L drops a label's colon). A text in double quotes holds a ' of its own.
+_JS_T = re.compile(r"(?<![\w$.])(?:DD\.t|T|L)\(\s*(?:'((?:[^'\\]|\\.)+)'|\"((?:[^\"\\]|\\.)+)\")\s*[,)]")
 _JS_TN = re.compile(r"DD\.tn\(\s*'((?:[^'\\]|\\.)+)'\s*,\s*'((?:[^'\\]|\\.)+)'\s*,")
+
+
+def _js_text(raw):
+    """A JS string literal's text, its escapes (\\n, \\', \\u2026...) read as the page reads them."""
+    def unescape(m):
+        code = m.group(1)
+        if len(code) == 5:
+            return chr(int(code[1:], 16))
+        return {"n": "\n", "t": "\t"}.get(code, code)
+    return re.sub(r"\\(u[0-9a-fA-F]{4}|.)", unescape, raw)
 
 
 def _scan_web(texts, plurals):
@@ -130,17 +141,18 @@ def _scan_web(texts, plurals):
             rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
-            for m in _JS_SQ.finditer(text):
-                WEB_USED.add(m.group(1).replace("\\'", "'").strip())
-            for m in _JS_DQ.finditer(_JS_SQ.sub(" ", text)):
-                WEB_USED.add(m.group(1).strip())
+            for m in _JS_STR.finditer(text):
+                WEB_USED.add(_js_text(m.group(1) if m.group(1) is not None else m.group(2)).strip())
             for m in _JS_HTML.finditer(text):
                 WEB_USED.add((m.group(1) or m.group(2) or "").strip())
             for m in _JS_TN.finditer(text):
-                texts.setdefault(m.group(1), []).append(rel)
-                plurals[m.group(1)] = m.group(2)
+                k1 = _js_text(m.group(1))
+                k2 = _js_text(m.group(2))
+                texts.setdefault(k1, []).append(rel)
+                plurals[k1] = k2
             for m in _JS_T.finditer(text):
-                texts.setdefault(m.group(1), []).append(rel)
+                found = _js_text(m.group(1) if m.group(1) is not None else m.group(2))
+                texts.setdefault(found, []).append(rel)
 
 
 def placeholders(text):
@@ -199,9 +211,12 @@ def check_catalog(code, texts, plurals):
 def write_catalog(code, texts, plurals, keep=None):
     keep = keep or {}
     data = {"@language": keep.get("@language", code)}
-    for english in sorted(texts, key=lambda t: (t.lower(), t)):
+    # a translated text the pages show without DD.t (a menu's label, a text of their HTML, translated by
+    # DD.translate) is kept too: dropping it put Settings back in English (the 2.0 to 2.2 catalogs)
+    kept = {e for e in WEB_USED if e in keep and keep[e] not in (None, "", []) and not e.startswith("@")}
+    for english in sorted(set(texts) | kept, key=lambda t: (t.lower(), t)):
         old = keep.get(english)
-        if english in plurals:
+        if english in plurals or (english not in texts and isinstance(old, list)):
             forms = I18N_MODULE.plural_forms(code)
             data[english] = old if isinstance(old, list) and len(old) == forms else [""] * forms
         else:

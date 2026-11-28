@@ -95,8 +95,9 @@ def sibling_counts(limit, start_ms, end_ms):
         if (limit or "").strip():
             keep = {int(c) for c in mw.col.db.list(f"SELECT cards.id FROM cards WHERE 1 = 1 {limit}")}
         ids, cids, gaps, eases = st["ids"], st["cids"], st["gaps"], st["eases"]
+        n = len(eases)
         out = {}
-        for i in range(bisect_left(ids, int(start_ms)), bisect_left(ids, int(end_ms))):
+        for i in range(bisect_left(ids, int(start_ms), 0, n), bisect_left(ids, int(end_ms), 0, n)):
             if keep is not None and cids[i] not in keep:
                 continue
             key = (gaps[i], eases[i])
@@ -104,3 +105,13 @@ def sibling_counts(limit, start_ms, end_ms):
         return out
 
     return _memo(("siblings", limit, int(start_ms), int(end_ms), int(mw.col.sched.day_cutoff) % 86400), compute)
+
+
+def _clear_state():
+    with _LOCK:
+        _STATE.clear()
+
+
+from .revlog_stamp import register_cache as _register_cache  # noqa: E402
+
+_register_cache(_clear_state)

@@ -300,11 +300,12 @@ class RefreshMixin:
                 log_debug(f"Background DB worker FINISHED in {(time.perf_counter()-_w_start)*1000:.1f}ms.", tag="CACHE")
                 return res, force_full, is_undo, fsrs_leaf, fsrs_dirty, merged_in_worker, time.perf_counter(), resolved_current_max, resolved_current_max_card
 
-            _callbacks_state = {"done": False}
+            _callbacks_state = {"done": False, "primary_ran": False}
 
             def _run_waiting_callbacks():
                 waiting = []
-                if callback:
+                if callback and not _callbacks_state["primary_ran"]:
+                    _callbacks_state["primary_ran"] = True
                     waiting.append(callback)
                 waiting.extend(getattr(self, "_queued_callbacks", []) or [])
                 self._queued_callbacks = []
@@ -316,6 +317,7 @@ class RefreshMixin:
                         self._log(f"refresh callback failed: {cb_err}")
 
             def on_done(future):
+                deferred_scheduled = False
                 try:
                     try:
                         (delta_map, hier_map), was_full, was_undo, fsrs_leaf, fsrs_dirty, merged_in_worker, _finished_at, resolved_current_max, resolved_current_max_card = future.result()
@@ -398,13 +400,14 @@ class RefreshMixin:
                         cache_ref._last_db_fingerprint = fp
                     mw.taskman.run_in_background(_bg_fingerprint)
 
-                    # Apply FSRS cache only when there is actual data, iterating the full
-                    # cache with an empty leaf dict wastes ~5-20ms for nothing.
-                    if fsrs_leaf:
+                    # Apply FSRS cache whenever the FSRS scan ran (including empty leaf dict so
+                    # decks that lost all FSRS cards clear their stale histograms).
+                    fsrs_scanned = not (effective_skip_warmup and not was_full and not was_undo)
+                    if fsrs_scanned and not skip_merge:
                         try:
                             import concurrent.futures
                             _fsrs_fut = concurrent.futures.Future()
-                            _fsrs_fut.set_result((fsrs_leaf, fsrs_dirty))
+                            _fsrs_fut.set_result((fsrs_leaf or {}, fsrs_dirty))
                             self._apply_fsrs_cache(_fsrs_fut)
                         except Exception as _fe:
                             self._log(f"FSRS apply failed: {_fe}")
@@ -413,9 +416,7 @@ class RefreshMixin:
                         # once the screen is back (difficulty, stability, retrievability).
                         queue_ui_callback(self._refresh_fsrs_after_reviews, delay_ms=1500,
                                           reason="history_cache.fsrs_after_reviews")
-                    elif (was_full or was_undo) and not skip_merge:
-                        # _apply_fsrs_cache is what saves to disk. Without FSRS data (FSRS off) a
-                        # repaired cache was never written, and the old file came back at every launch.
+                    elif not skip_merge and (was_full or was_undo or delta_map):
                         self._save_to_disk()
 
                     if not effective_skip_warmup:
@@ -435,25 +436,9 @@ class RefreshMixin:
                         if None not in seen_targets:
                             priority_targets.insert(0, None)
 
-                        if warmup_deck_ids is None:
-                            # Never do an immediate full warmup here: it can contend with UI
-                            # right after review/deck transitions. Keep immediate work tiny.
-                            mw.taskman.run_in_background(lambda: self.warmup_selected_decks(priority_targets, cfg=cfg))
-                            self.schedule_deferred_full_warmup(
-                                delay_ms=2000,
-                                batch_size=24,
-                                budget_ms=10,
-                                priority_deck_ids=priority_targets,
-                            )
-                        else:
-                            # Priority pass: affected deck(s) first for instant perceived update.
-                            mw.taskman.run_in_background(lambda: self.warmup_selected_decks(priority_targets, cfg=cfg))
-                            self.schedule_deferred_full_warmup(
-                                delay_ms=2000,
-                                batch_size=24,
-                                budget_ms=10,
-                                priority_deck_ids=priority_targets,
-                            )
+                        # only the decks just changed (and their parents) are prepared again; the others are
+                        # read when shown (get_context)
+                        mw.taskman.run_in_background(lambda: self.warmup_selected_decks(priority_targets, cfg=cfg))
 
                     def _snap_job():
                         from .global_cache import GlobalHistoryCache
@@ -486,6 +471,7 @@ class RefreshMixin:
 
                     self._emit_context_updated_coalesced()
 
+                    deferred_scheduled = False
                     if deferred_delta_map and not skip_merge:
                         deferred_payload = deferred_delta_map
 
@@ -503,14 +489,19 @@ class RefreshMixin:
                                 self._save_to_disk()
                             except Exception:
                                 log_swallowed()
+                            finally:
+                                self._is_refreshing = False
+                                _run_waiting_callbacks()
 
+                        deferred_scheduled = True
                         mw.taskman.run_in_background(_deferred_merge_worker, on_done=_deferred_merge_done)
 
                 except Exception as e:
                     import traceback
                     self._log(f"refresh_incremental on_done failed: {e}\n{traceback.format_exc()}")
                 finally:
-                    self._is_refreshing = False
+                    if not deferred_scheduled:
+                        self._is_refreshing = False
                     if not _callbacks_state["done"]:
                         # The worker or the merge failed (e.g. collection closed during a sync). Run
                         # the callbacks anyway: pinned widgets stay hidden after a review until one

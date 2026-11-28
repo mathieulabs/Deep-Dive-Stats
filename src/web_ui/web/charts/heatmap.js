@@ -149,6 +149,7 @@
     }
     _resize(){
       const cw0 = this.canvas.width, ch0 = this.canvas.height, w0 = this.w, h0 = this.h;
+      this.canvas._ddDirty = true;
       const f = DD.fitCanvas(this.canvas, this.ctx), w = f.w, h = f.h;
       if (this.canvas.width === cw0 && this.canvas.height === ch0 && w0 === w && h0 === h) return false;  // a new size clears the canvas
       this.w = w; this.h = h;
@@ -490,21 +491,25 @@
       this._hidden = can && !this._expanded ? all.length - fold : 0;
       return this._hidden === 0 ? all : all.slice(0, fold);
     }
-    // 14 px cells (scaled) however many years show, made smaller only when too wide
+    isFullscreen(){
+      return !!(this.canvas && this.canvas.closest && this.canvas.closest('.dd-fs, .ddp-fs'));
+    }
+    // 14 px cells (scaled) however many years show, made smaller only when too wide (or grown to fill fullscreen)
     yearsFixedFit(width, maxWks){
       const o = this.o, s = o.scale, wks = maxWks || 53;
       let cell = 14 * s, sp = cell * 0.25, label = 50 * s, mt = !o.hide_labels ? 22 * s : 6 * s;
       let tw = label + wks * (cell + sp) - sp;
       const avail = width - 4;
       if (tw > avail && avail > 50){ const r = avail / tw; cell *= r; sp *= r; label *= r; mt *= r; tw = avail; }
+      else if (this.isFullscreen() && avail > tw && avail > 50){ const g = Math.max(1, Math.min(avail / tw, 6)); cell *= g; sp *= g; label *= g; mt *= g; tw = avail; }
       return {cell: cell, sp: sp, tw: tw, label: label, mt: mt};
     }
     // the height the widget asks for at this width
     naturalHeight(width){
-      const o = this.o, s = o.scale;
+      const o = this.o, s = o.scale, isFs = this.isFullscreen();
       // (the data compared as an object: in the joined key it was only "[object Object]", so another deck's data
       // kept the height of the one before: back from a deck with fewer years, the card cut the grid)
-      const key = [o.mode, this._expanded, width, o.hide_labels, o.show_legend, o.years_fold, o.years_no_gap, o.month_grid, o.narrow_view, o.narrow_layout, s].join('|');
+      const key = [o.mode, this._expanded, width, o.hide_labels, o.show_legend, o.years_fold, o.years_no_gap, o.month_grid, o.narrow_view, o.narrow_layout, s, isFs].join('|');
       if (this._natKey === key && this._natData === this.data) return this._nat;
       let h;
       if (o.mode === 'years'){
@@ -541,8 +546,8 @@
       const bottom = 10 * s + legendH;
       const gapF = o.years_no_gap ? 0.25 : 1.25;
       const labelSpace = 50 * s, mt = !o.hide_labels ? 22 * s : 6 * s;
-      const avail = this.w - 4, perW = maxWks * 1.25 - 0.25;
-      const own = !!o.own_height;  // pinned: its own height, the fixed cell size
+      const perW = maxWks * 1.25 - 0.25;
+      const own = !!o.own_height, isFs = this.isFullscreen();  // pinned: its own height, the fixed cell size
       const fit = function(width){
         if (own) return self0.yearsFixedFit(width, maxWks);
         const cellW = width - 4 > labelSpace ? (width - 4 - labelSpace) / perW : 14 * s;
@@ -555,25 +560,24 @@
         return {cell: cell, sp: sp, tw: labelSpace + maxWks * (cell + sp) - sp};
       };
       const gridH = function(cell){ return n * (7 * (cell * 1.25) - cell * 0.25) + Math.max(0, n - 1) * gapF * cell; };
-      const vpBottom = own ? H : H - bottom;
+      const vpBottom = (own && !isFs) ? H : H - bottom;
       let room = 0, f, maxScroll = 0;
       for (let k = 0; k < 2; k++){
         f = fit(this.w - room);
-        const contentH = mt + gridH(f.cell) + toggleH;
+        const contentH = (own ? f.mt : mt) + gridH(f.cell) + toggleH;
         maxScroll = Math.max(0, contentH - vpBottom);
         if (maxScroll <= 0 || room) break;
         room = 10;
       }
       const step = f.cell + f.sp, gap = gapF * f.cell;
       const lab = own ? f.label : labelSpace, mtop = own ? f.mt : mt;
-      if (own) maxScroll = 0;
+      if (own && !isFs) maxScroll = 0;
       const startX = Math.max(0, (this.w - room - f.tw) / 2) + lab;
       const scroll = Math.min(maxScroll, Math.max(0, this._scroll || 0)); this._scroll = scroll;
       let startY = mtop - scroll;
       const contentH = mtop + gridH(f.cell) + toggleH;
       if (!own && contentH + bottom < H) startY += (H - contentH - bottom) / 2;
       const blocks = []; let y = startY;
-      const self = this;
       years.forEach(function(yr){
         const st = utc(yr, 0, 1), wd = (st.getUTCDay() + 6) % 7, dow = o.monday_first ? wd : (wd + 1) % 7;
         blocks.push({yr: yr, gs: addDays(st, -dow), y0: y}); y += 7 * step - f.sp + gap;
@@ -721,11 +725,11 @@
       return true;
     }
     pastLevel(count){
-      const curve = 65 / this.o.intensity_curve, n = this.lv.n;
+      const curve = 65 / Math.max(1, this.o.intensity_curve || 1), n = this.lv.n;
       return Math.min(n - 1, Math.trunc(Math.pow(count / this.maxP, curve) * n));
     }
     futureLevel(f){
-      const curve = 65 / this.o.intensity_curve, n = this.lv.n, den = Math.max(1, this.maxF || 0);
+      const curve = 65 / Math.max(1, this.o.intensity_curve || 1), n = this.lv.n, den = Math.max(1, this.maxF || 0);
       let lvl = Math.min(n - 1, Math.trunc(Math.pow(f / den, curve) * n));
       if (f > 0 && n > 1) lvl = Math.max(1, lvl);
       return lvl;
@@ -807,7 +811,7 @@
     }
     draw(){
       this._toggleRect = null; this._legendHits = [];
-      const ctx = this.ctx, w = this.w, h = this.h, o = this.o, C = this.colors;
+      const ctx = this.ctx, w = this.w, h = this.h, o = this.o;
       ctx.clearRect(0, 0, w, h);
       this.lv = this.levels();
       const cs = this.cells();
@@ -1481,7 +1485,7 @@
         if ((c && chart.hover && c.s === chart.hover.s) || (!c && !chart.hover)) return;
         chart.hover = c; redraw();
       });
-      let hmTouchAt = 0, hmLastDay = null, hmLastTime = 0;
+      let hmTouchAt = 0;
       chart.canvas.addEventListener('pointerdown', function(ev){ if (ev.pointerType === 'touch') hmTouchAt = Date.now(); }, {passive: true});
       chart.canvas.addEventListener('click', function(ev){
         if (Date.now() - (chart._sbClickAt || 0) < 300) return;  // the end of a scroll bar drag
@@ -1588,8 +1592,8 @@
           pan.on = true; pan.x0 = ev.clientX;
           if (pan.mouse){
             chart._hDrag = true; chart.canvas.style.cursor = 'grabbing';
-            try { chart.canvas.setPointerCapture(ev.pointerId); } catch (e) {}
           }
+          try { chart.canvas.setPointerCapture(ev.pointerId); } catch (e) {}
           chart.navTr = null; chart.modeTr = null; chart.fade = null; chart.hover = null; tip.style.display = 'none'; chart._tipKey = null;
         }
         if (pan.h){ chart._hx = pan.base + (ev.clientX - pan.x0); chart._hxMoving = true; chart._hxSet = true; }
@@ -1616,6 +1620,7 @@
       };
       chart.canvas.addEventListener('pointerup', panEnd);
       chart.canvas.addEventListener('pointercancel', panEnd);
+      chart.canvas.addEventListener('lostpointercapture', panEnd);
       chart.canvas.addEventListener('mouseleave', function(){ tip.style.display = 'none'; chart._tipKey = null; if (chart.hover){ chart.hover = null; redraw(); } });
       // a change of data: the old picture fades into the new one (320 ms)
       function frame(now){
@@ -1685,17 +1690,30 @@
         state.last = false; return false;
       }
       // the card takes its new height during a mode switch: the cells go to their places in that height (_retarget_mode_transition)
-      const retarget = function(){ if (chart.modeTr){ try { const v = chart.visuals(); chart.modeTr.b = v; chart.modeTr.lb = chart.labelsPicture(v.cs); } catch (e) { chart.modeTr = null; } } };
+      const retarget = function(){
+        if (chart.modeTr){
+          try {
+            const v = chart.visuals();
+            chart.modeTr.b = v;
+            chart.modeTr.lb = chart.labelsPicture(v.cs);
+            chart.modeTr.lists = null;
+            chart.modeTr.imgs = null;
+          } catch (e) { chart.modeTr = null; }
+        }
+      };
+      const syncNarrowHead = function(){
+        if (chart.narrowCard() !== !!chart._hcNarrow) headControls(ctx.head, chart, redraw);
+        else if (ctx.head) fitNav(ctx.head.querySelector('.dd-pills'));
+      };
       const resizer = new ResizeObserver(function(){
-        if (chart._resize() === false) return;
+        if (chart._resize() === false){ syncNarrowHead(); return; }
         alignNav();
         retarget();
         if (chart.navTr) chart.navTr = null;
         // a card made narrow or wide again (a phone turned, a window resized): its controls (the month grid button)
         // and the height it asks for follow at once (asked only on the next redraw, the card kept the old height
         // and cut the grid for a moment)
-        if (chart.narrowCard() !== !!chart._hcNarrow) headControls(ctx.head, chart, redraw);
-        else if (ctx.head) fitNav(ctx.head.querySelector('.dd-pills'));
+        syncNarrowHead();
         notify();
         // drawn now, before the page is painted: a resized canvas is blank until it is drawn (the card growing
         // with the years view, a space between the years taken out, showed the heatmap empty for a frame)

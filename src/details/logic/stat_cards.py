@@ -3,7 +3,7 @@
 from ...const import Config
 from ...utils import format_hours
 from .formatting import fmt_num, fmt_percent_or_na, stats_precision
-from ...i18n import N_, num, tr, tr_name
+from ...i18n import N_, month_short, num, tr, tr_name
 
 DEFAULT_STATS_PRECISION = 2
 
@@ -43,6 +43,8 @@ STAT_CARD_INFO_MAP = {
     Config.DASH_SHOW_CARDS_BURIED: (N_("Buried Cards"), "#9e9e9e"),
     Config.DASH_SHOW_CARDS_DELETED: (N_("Deleted Cards"), "#8d95a5"),
     Config.DASH_SHOW_DUE_TODAY: (N_("Due Today"), "#4ade80"),
+    Config.DASH_SHOW_DUE_TOMORROW: (N_("Due Tomorrow"), "#4ade80"),
+    Config.DASH_SHOW_UPCOMING_DUE: (N_("Upcoming Due"), "#4ade80"),
     Config.DASH_SHOW_BACKLOG: (N_("Backlog"), "#f59e0b"),
     Config.DASH_SHOW_AVG_RETRIEVABILITY: (N_("Avg Retrievability"), "#4cd964"),
     Config.DASH_SHOW_AVG_STABILITY: (N_("Avg Stability"), "#5ac8fa"),
@@ -85,11 +87,14 @@ def get_stat_card_default_title(stat_key):
     return get_stat_card_info(stat_key)[0]
 
 
-def stat_card_label_to_save(stat_key, shown_label):
+def stat_card_label_to_save(stat_key, shown_label, future_range=None):
     """The label to save for a stat card: its English name when the shown label is the
     default one (so it follows the language), the user's text otherwise."""
     if shown_label == get_stat_card_default_title(stat_key):
         return get_stat_card_name(stat_key)
+    if stat_key == Config.DASH_SHOW_UPCOMING_DUE and future_range is not None:
+        if shown_label == upcoming_due_title(future_range):
+            return get_stat_card_name(stat_key)
     return shown_label
 
 
@@ -122,6 +127,8 @@ DASHBOARD_CARD_SPECS = (
     {"attr": "card_cards_buried", "field": "cards_buried", "config_key": Config.DASH_SHOW_CARDS_BURIED, "stat_type": Config.COLOR_BURIED},
     {"attr": "card_cards_deleted", "field": "cards_deleted", "config_key": Config.DASH_SHOW_CARDS_DELETED, "stat_type": Config.COLOR_DELETED},
     {"attr": "card_due_today", "field": "due_today", "config_key": Config.DASH_SHOW_DUE_TODAY, "stat_type": Config.COLOR_FUTURE_DUE},
+    {"attr": "card_due_tomorrow", "field": "due_tomorrow", "config_key": Config.DASH_SHOW_DUE_TOMORROW, "stat_type": Config.COLOR_FUTURE_DUE},
+    {"attr": "card_upcoming_due", "field": "upcoming_due", "config_key": Config.DASH_SHOW_UPCOMING_DUE, "stat_type": Config.COLOR_FUTURE_DUE},
     {"attr": "card_backlog", "field": "backlog", "config_key": Config.DASH_SHOW_BACKLOG, "stat_type": Config.COLOR_BACKLOG},
     {"attr": "card_avg_retrievability", "field": "avg_retrievability", "config_key": Config.DASH_SHOW_AVG_RETRIEVABILITY, "stat_type": Config.COLOR_GOOD},
     {"attr": "card_avg_stability", "field": "avg_stability", "config_key": Config.DASH_SHOW_AVG_STABILITY, "stat_type": Config.COLOR_EASY},
@@ -159,6 +166,8 @@ STAT_VALUE_FIELD_BINDINGS = (
     ("cards_buried", None, Config.DASH_SHOW_CARDS_BURIED),
     ("cards_deleted", None, Config.DASH_SHOW_CARDS_DELETED),
     ("due_today", None, Config.DASH_SHOW_DUE_TODAY),
+    ("due_tomorrow", None, Config.DASH_SHOW_DUE_TOMORROW),
+    ("upcoming_due", None, Config.DASH_SHOW_UPCOMING_DUE),
     ("backlog", None, Config.DASH_SHOW_BACKLOG),
     ("avg_retrievability", None, Config.DASH_SHOW_AVG_RETRIEVABILITY),
     ("avg_stability", None, Config.DASH_SHOW_AVG_STABILITY),
@@ -178,11 +187,137 @@ CARD_STATE_FIELDS = {
     "cards_deleted": ("deleted",),
 }
 # Fields read from the deck's current state (card counts, due cards, FSRS), whatever the time span.
-SCHEDULE_FIELDS = frozenset({"due_today", "backlog", "avg_retrievability", "avg_stability"})
+SCHEDULE_FIELDS = frozenset({"due_today", "due_tomorrow", "upcoming_due", "backlog", "avg_retrievability", "avg_stability"})
 DECK_STATE_FIELDS = frozenset(CARD_STATE_FIELDS) | SCHEDULE_FIELDS
 DECK_STATE_STAT_KEYS = frozenset(
     dash_key for field, _dd, dash_key in STAT_VALUE_FIELD_BINDINGS if field in DECK_STATE_FIELDS
 )
+
+# Stat cards whose formatted value can show decimal places (eligible for per-card Decimal Precision).
+DECIMAL_STAT_KEYS = frozenset({
+    Config.DASH_SHOW_TIME,
+    Config.DASH_SHOW_AVG_TIME,
+    Config.DASH_SHOW_RET_ALL,
+    Config.DASH_SHOW_RET_YOUNG,
+    Config.DASH_SHOW_RET_MAT,
+    Config.DASH_SHOW_RET_TRUE,
+    Config.DASH_SHOW_DAYS_LEARNED,
+    Config.DASH_SHOW_REVIEWS_PER_DAY,
+    Config.DASH_SHOW_TIME_PER_DAY,
+    Config.DASH_SHOW_REVIEWS_PER_ACTIVE_DAY,
+    Config.DASH_SHOW_TIME_PER_ACTIVE_DAY,
+    Config.DASH_SHOW_AVG_RETRIEVABILITY,
+    Config.DASH_SHOW_AVG_STABILITY,
+})
+
+
+def normalize_stat_precision(value):
+    """Per-card decimal precision override: 0..4 (matching global STATS_PRECISION); None means follow global."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return max(0, min(4, int(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def due_today_count(dist, include_backlog=False, today=None):
+    """Count cards due today (and overdue backlog when include_backlog is True)."""
+    today = _today() if today is None else today
+    if not isinstance(dist, dict) or today is None:
+        return None
+    total = 0
+    for day, count in dist.items():
+        try:
+            day = int(day)
+        except (TypeError, ValueError):
+            continue
+        if day < 0 or day >= 1000000000:
+            continue
+        if day == today or (include_backlog and day < today):
+            total += count or 0
+    return total
+
+
+def normalize_upcoming_due_range(spec):
+    """Normalize an Upcoming Due range dict: {"mode": "all"}, {"mode": "days", "days": 1..3650}, or {"mode": "dates", "start", "end"}."""
+    from datetime import date
+
+    if isinstance(spec, dict) and spec.get("mode") == "all":
+        return {"mode": "all"}
+    if isinstance(spec, dict) and spec.get("mode") == "dates":
+        s, e = str(spec.get("start") or "").strip(), str(spec.get("end") or "").strip()
+        try:
+            ds, de = date.fromisoformat(s), date.fromisoformat(e)
+            if de < ds:
+                ds, de = de, ds
+            return {"mode": "dates", "start": ds.isoformat(), "end": de.isoformat()}
+        except (TypeError, ValueError):
+            pass
+    try:
+        days = int((spec or {}).get("days", 1)) if isinstance(spec, dict) else int(spec)
+    except (TypeError, ValueError):
+        days = 1
+    return {"mode": "days", "days": max(1, min(3650, days))}
+
+
+def upcoming_due_count(dist, spec=None, today=None):
+    """Count due cards in `dist` falling inside `spec` (all future, days ahead from tomorrow, or inclusive ISO date range)."""
+    from datetime import date
+
+    today = _today() if today is None else today
+    if not isinstance(dist, dict) or today is None:
+        return None
+    norm = normalize_upcoming_due_range(spec)
+    if norm["mode"] == "all":
+        d0, d1 = today + 1, 999999999
+    elif norm["mode"] == "dates":
+        from .data.core.streaks import logical_today
+
+        lt = logical_today()
+        d0 = today + (date.fromisoformat(norm["start"]) - lt).days
+        d1 = today + (date.fromisoformat(norm["end"]) - lt).days
+    else:
+        d0 = today + 1
+        d1 = today + norm["days"]
+    total = 0
+    for day, count in dist.items():
+        try:
+            day = int(day)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= day < 1000000000 and d0 <= day <= d1:
+            total += count or 0
+    return total
+
+
+def upcoming_due_title(spec=None):
+    """Readable default title for the Upcoming Due card reflecting its configured future range."""
+    from datetime import date
+
+    norm = normalize_upcoming_due_range(spec)
+    if norm["mode"] == "all":
+        return tr("All Future Due")
+    if norm["mode"] == "dates":
+        from .data.core.streaks import logical_today
+
+        cur_year = logical_today().year
+        ds = date.fromisoformat(norm["start"])
+        de = date.fromisoformat(norm["end"])
+
+        def _fmt(d):
+            # the month from the catalogs (strftime gives the system's language, or English)
+            if d.year == cur_year:
+                return tr("{month} {day}", month=month_short(d.month), day=d.day)
+            return tr("{month} {day}, {year}", month=month_short(d.month), day=d.day, year=d.year)
+
+        if ds == de:
+            return tr("Due {date}", date=_fmt(ds))
+        return tr("Due {start} – {end}", start=_fmt(ds), end=_fmt(de))
+    days = norm["days"]
+    if days == 1:
+        return tr("Due Tomorrow")
+    return tr("Due Next {n}d", n=days)
 
 
 def deck_state_from_context(ctx):
@@ -205,17 +340,17 @@ def _today():
         return None
 
 
-def schedule_values(future_due, fsrs, prec, today=None):
-    """Due today, backlog and FSRS averages; N/A for what is not in the data.
+def schedule_values(future_due, fsrs, prec, today=None, upcoming_spec=None):
+    """Due today, due tomorrow, upcoming due, backlog and FSRS averages; N/A for what is not in the data.
 
     The cache keeps the due cards by Anki due day (days since the collection was created,
     the cards of Anki's Future Due graph, learning cards included), not by days from today:
-    today's are those due on today's day number, the backlog those due before it."""
+    today's are those due on today's day number, tomorrow's on today+1, the backlog before today."""
     out = dict.fromkeys(SCHEDULE_FIELDS, "N/A")
     dist = (future_due or {}).get("distribution") if isinstance(future_due, dict) else None
     today = _today() if today is None else today
     if isinstance(dist, dict) and today is not None:
-        due_today = backlog = 0
+        due_today = due_tomorrow = backlog = 0
         for day, count in dist.items():
             try:
                 day = int(day)
@@ -225,10 +360,16 @@ def schedule_values(future_due, fsrs, prec, today=None):
                 continue  # invalid (an older cache could still hold a learning card's timestamp)
             if day == today:
                 due_today += count or 0
+            elif day == today + 1:
+                due_tomorrow += count or 0
             elif day < today:
                 backlog += count or 0
         out["due_today"] = fmt_num(due_today)
+        out["due_tomorrow"] = fmt_num(due_tomorrow)
         out["backlog"] = fmt_num(backlog)
+        up = upcoming_due_count(dist, upcoming_spec, today=today)
+        if up is not None:
+            out["upcoming_due"] = fmt_num(up)
     fsrs = fsrs if isinstance(fsrs, dict) else {}
     ret_hist = fsrs.get("retrievability") or {}
     ret_total = sum(ret_hist.values())
@@ -267,7 +408,8 @@ def history_day_stats(history):
     days = {}
     for h in history:
         try:
-            days[date.fromisoformat(str(h.get("logical_date")))] = h.get("reviews", 0) or 0
+            d = date.fromisoformat(str(h.get("logical_date")))
+            days[d] = days.get(d, 0) + (h.get("reviews", 0) or 0)
         except Exception:
             continue
     if not days:
@@ -318,6 +460,7 @@ def build_dashboard_stat_values(
     min_unit="min",
     prec=2,
     time_precision=None,
+    upcoming_spec=None,
 ):
     """Build canonical dashboard stat strings from totals payload."""
     data = totals or {}
@@ -364,9 +507,43 @@ def build_dashboard_stat_values(
         "again": _fmt_or_na(data.get("again")),
         "best_day": _fmt_or_na(data.get("best_day")),
         **card_state_values(data.get("counts")),
-        **schedule_values(data.get("future_due"), data.get("fsrs"), prec),
+        **schedule_values(data.get("future_due"), data.get("fsrs"), prec, upcoming_spec=upcoming_spec),
         "lapses": fmt_num((t_rev_young + t_rev_mat) - (t_pass_young + t_pass_mat)),
     }
+
+
+def format_stat_card_with_precision(
+    stat_key,
+    totals,
+    prec,
+    *,
+    use_decimal=True,
+    hrs_unit="h",
+    min_unit=" min",
+    upcoming_spec=None,
+):
+    """Reformat a single stat card value with an explicit decimal precision (0..4)."""
+    p = normalize_stat_precision(prec)
+    if p is None or not isinstance(totals, dict) or stat_key not in DECIMAL_STAT_KEYS:
+        return None
+    if stat_key == Config.DASH_SHOW_DAYS_LEARNED:
+        return fmt_percent_or_na(
+            totals.get("period_active_days", totals.get("active_days", 0)),
+            totals.get("days_in_period"),
+            p,
+        )
+    vals = map_stat_fields_to_config_keys(
+        build_dashboard_stat_values(
+            totals,
+            use_decimal=use_decimal,
+            hrs_unit=hrs_unit,
+            min_unit=min_unit,
+            prec=p,
+            time_precision=p,
+            upcoming_spec=upcoming_spec,
+        )
+    )
+    return vals.get(stat_key)
 
 
 def _fmt_or_na(value):

@@ -341,7 +341,6 @@ def _store_own_colors(dialog, colors):
                 conf.pop(OWN_KEY, None)
             else:
                 conf[OWN_KEY] = dict(colors)
-    sync_own_colors(dialog)
 
 
 def _def_configs(dialog):
@@ -362,7 +361,6 @@ def cancel_own_colors(dialog):
                 conf.pop(OWN_KEY, None)
             else:
                 conf[OWN_KEY] = dict(backup)
-    sync_own_colors(dialog)
 
 
 def _live_target(dialog):
@@ -370,18 +368,6 @@ def _live_target(dialog):
     if dialog.type == "stat_card" and dialog.is_dashboard_context:
         return None
     return dialog.parent()
-
-
-def sync_own_colors(dialog):
-    """Show the widget with the own colors the dialog has (also after Cancel)."""
-    if not color_keys_for(dialog):
-        return
-    from ....widgets.chart_utils.own_colors import apply_own_colors
-
-    try:
-        apply_own_colors(_live_target(dialog), _own_colors(dialog))
-    except Exception:
-        log_swallowed()
 
 
 def auto_title_color(dialog):

@@ -226,11 +226,13 @@ def _save_as_pdf(path, pix, logical_w, logical_h):
     h_mm = logical_h * 25.4 / dpi
     writer = QPdfWriter(path)
     writer.setResolution(dpi)
-    writer.setPageSize(QPageSize(QSizeF(w_mm, h_mm), QPageSize.Unit.Millimeter))
+    _mm = getattr(QPageSize, "Unit", QPageSize).Millimeter
+    writer.setPageSize(QPageSize(QSizeF(w_mm, h_mm), _mm))
     writer.setPageMargins(QMarginsF(0, 0, 0, 0))
     pdf_p = QPainter()
     if not pdf_p.begin(writer):
         return False
+    pdf_p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     pdf_p.drawPixmap(0, 0, writer.width(), writer.height(), pix)
     return bool(pdf_p.end())
 

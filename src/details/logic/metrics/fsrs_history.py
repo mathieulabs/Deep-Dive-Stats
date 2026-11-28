@@ -166,7 +166,9 @@ def clear_caches():
         _SAVE["path"] = path  # (its file is being deleted: nothing to load)
     from ..history_provider.ops import context_fsrs
     from . import future_due, sinc, sxr
+    from .revlog_stamp import clear_all_metric_caches
 
+    clear_all_metric_caches()
     for cache, lock in ((context_fsrs._FSRS_CACHE, context_fsrs._FSRS_CACHE_LOCK), (sinc._CACHE, sinc._LOCK),
                         (sxr._CACHE, getattr(sxr, "_LOCK", None)), (future_due._RET_CACHE, None)):
         if lock is not None:

@@ -16,7 +16,6 @@ from .config import Config
 from .theme import (
     ThemePalettes,
     STAT_KEY_TO_COLOR_KEY,
-    RETENTION_SERIES_COLOR_KEY,
     COLOR_DEFAULTS,
     get_color,
     get_chart_color,

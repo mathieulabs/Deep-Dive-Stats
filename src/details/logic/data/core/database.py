@@ -2,10 +2,9 @@
 # Copyright (C) 2026 Deep Dive Stats contributors
 """Database query functions for statistics fetching."""
 
-from .....utils import excluded_days_clause
+from .....utils import excluded_days_clause, get_logical_day_sql, home_deck_sql, revlog_id_range_sql, revlog_ms_sql
 from aqt import mw
 from ... import REVLOG_RESCHED
-from .....utils import get_logical_day_sql
 from .forecast import deck_new_limit
 
 
@@ -15,12 +14,10 @@ def fetch_data(start_ms, end_ms, prev_start_ms, prev_end_ms, did_limit, range_ty
     """
     from ...logger import log_debug
 
-
-    # Increase GROUP_CONCAT limit to avoid truncation for very large collections/long history
-    mw.col.db.execute("PRAGMA group_concat_max_len = 100000")
-
+    home = home_deck_sql()
+    range_clause = revlog_id_range_sql(start_ms, end_ms)
     query = f"""
-        SELECT (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END), 
+        SELECT {home}, 
                SUM(CASE WHEN revlog.time > 0 THEN revlog.time ELSE 0 END), 
                COUNT(revlog.id), 
                SUM(CASE WHEN revlog.ease > 1 THEN 1 ELSE 0 END),
@@ -32,14 +29,13 @@ def fetch_data(start_ms, end_ms, prev_start_ms, prev_end_ms, did_limit, range_ty
                SUM(CASE WHEN revlog.ease = 2 THEN 1 ELSE 0 END), -- Hard
                SUM(CASE WHEN revlog.ease = 3 THEN 1 ELSE 0 END), -- Good
                SUM(CASE WHEN revlog.ease = 4 THEN 1 ELSE 0 END), -- Easy
-               GROUP_CONCAT(DISTINCT {get_logical_day_sql('(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)')}) -- List of Active Day indices
+               GROUP_CONCAT(DISTINCT {get_logical_day_sql(revlog_ms_sql())}) -- List of Active Day indices
         FROM revlog
         LEFT JOIN cards ON revlog.cid = cards.id
         WHERE revlog.type < {REVLOG_RESCHED}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) >= {start_ms}
-        AND (CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END) < {end_ms}
+        AND {range_clause}
         {did_limit} {excluded_days_clause()}
-        GROUP BY (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END)
+        GROUP BY {home}
         ORDER BY 2 DESC
     """
     results = mw.col.db.all(query)
@@ -47,9 +43,7 @@ def fetch_data(start_ms, end_ms, prev_start_ms, prev_end_ms, did_limit, range_ty
 
     prev_stats_map = {}
     if show_trends:
-        case_stmt = "(CASE WHEN revlog.id > 1000000000000 THEN revlog.id ELSE revlog.id * 1000 END)"
-        prev_query = query.replace(f"{case_stmt} >= {start_ms}", f"{case_stmt} >= {prev_start_ms}")\
-                          .replace(f"{case_stmt} < {end_ms}", f"{case_stmt} < {prev_end_ms}")
+        prev_query = query.replace(range_clause, revlog_id_range_sql(prev_start_ms, prev_end_ms))
         prev_results = mw.col.db.all(prev_query)
         for pr in prev_results:
             prev_stats_map[pr[0]] = pr
@@ -80,8 +74,8 @@ def fetch_dids_with_data():
     """Fetch all deck IDs that have at least one review."""
     # Walk the small cards table and probe revlog through its cid index instead of
     # scanning and joining the whole revlog (about 40x faster on 160k reviews).
-    query = """
-        SELECT DISTINCT (CASE WHEN cards.odid > 0 THEN cards.odid ELSE cards.did END)
+    query = f"""
+        SELECT DISTINCT {home_deck_sql()}
         FROM cards
         WHERE EXISTS (
             SELECT 1 FROM revlog

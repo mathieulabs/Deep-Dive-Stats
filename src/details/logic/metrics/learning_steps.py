@@ -56,34 +56,26 @@ def _refresh_cards(by_card, cids):
             by_card[int(cid)] = int(n or 0)
 
 
-def _all_counts():
-    from .revlog_stamp import revlog_stamp
-    max_id, count = revlog_stamp()  # (kept: one read of the history for all the charts)
-    max_id, count = int(max_id or 0), int(count or 0)
-    with _LOCK:
-        st = dict(_STATE)
-    same_col = st.get("col") == id(mw.col)
-    if same_col and st.get("max_id") == max_id and st.get("count") == count:
-        return st["by_card"]
-    by_card = None
-    if same_col and st.get("max_id") and count >= st.get("count", 0):
-        new_rows = mw.col.db.scalar("SELECT count() FROM revlog WHERE id > ?", st["max_id"])
-        if int(new_rows or 0) == count - st["count"]:
-            # Only new reviews: a card already graduated keeps its count; the others answered
-            # since are read again, and the cards reset since (their learning starts over).
-            by_card = dict(st["by_card"])
-            fresh = {int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", st["max_id"])
-                     if int(c) not in by_card}
-            fresh |= {int(c) for c in mw.col.db.list(
-                f"SELECT DISTINCT cid FROM revlog WHERE id > ? AND {_RESET}", st["max_id"])}
-            if fresh:
-                _refresh_cards(by_card, fresh)
-    if by_card is None:
-        by_card = _full_read()
-    with _LOCK:
-        _STATE.clear()
-        _STATE.update({"col": id(mw.col), "max_id": max_id, "count": count, "by_card": by_card})
+def _delta_update(prev, last_max_id):
+    # Only new reviews: a card already graduated keeps its count; the others answered
+    # since are read again, and the cards reset since (their learning starts over).
+    by_card = dict(prev)
+    fresh = {int(c) for c in mw.col.db.list("SELECT DISTINCT cid FROM revlog WHERE id > ?", last_max_id)
+             if int(c) not in by_card}
+    fresh |= {int(c) for c in mw.col.db.list(
+        f"SELECT DISTINCT cid FROM revlog WHERE id > ? AND {_RESET}", last_max_id)}
+    if fresh:
+        _refresh_cards(by_card, fresh)
     return by_card
+
+
+from .revlog_stamp import RevlogIncrementalCache  # noqa: E402
+
+_CACHE = RevlogIncrementalCache(_full_read, _delta_update)
+
+
+def _all_counts():
+    return _CACHE.get()
 
 
 def learning_distribution(addon_config, deck_id=None, where=""):

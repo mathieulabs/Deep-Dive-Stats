@@ -41,6 +41,8 @@ VARIABLE_DESCRIPTIONS = {
     "cards_buried": N_("Buried cards"),
     "cards_deleted": N_("Deleted cards"),
     "due_today": N_("Cards due today"),
+    "due_tomorrow": N_("Cards due tomorrow"),
+    "upcoming_due": N_("Cards due in upcoming range"),
     "backlog": N_("Overdue cards"),
     "avg_retrievability": N_("Average retrievability (FSRS)"),
     "avg_stability": N_("Average stability (FSRS)"),
